@@ -77,6 +77,62 @@ To install fullscreen on Android over HTTPS outside your home Wi-Fi:
 
 ---
 
+## Steam Deck + Phone Offline Mode (Flights & Travel — Zero Internet)
+
+Play *Battle Brothers* anywhere with live `F5` build recommendations on your phone—even in Airplane Mode with zero cell data or Wi-Fi. Your phone's hotspot simply creates a private local link between your phone and Steam Deck.
+
+### Part 1 — One-Time Setup (While Online, ~3 Minutes)
+
+1. **Install the Companion Mods on your Steam Deck**
+   - Download **[Modern Hooks](https://www.nexusmods.com/battlebrothers/mods/681)** (`v0.7.0+`) and **[Roster Log Exporter (`mod_roster_dump`)](https://www.nexusmods.com/battlebrothers/mods/1382)**.
+   - Drop both `.zip` files directly into your *Battle Brothers* `data` folder (**do NOT unzip**):
+     - **Internal SSD:** `/home/deck/.local/share/Steam/steamapps/common/Battle Brothers/data/`
+     - **SD Card:** `/run/media/<your-card>/steamapps/common/Battle Brothers/data/`
+
+2. **Install the Build Advisor on your Steam Deck**
+   - Switch to **Desktop Mode**, open **Konsole**, and run:
+     ```bash
+     git clone https://github.com/stasha17/battle-brothers-build-advisor.git ~/bb-bro-builder
+     chmod +x ~/bb-bro-builder/steamdeck/launch-bb.sh
+     ```
+   - *(Already running the advisor on a Windows PC? You can use the 1-line installer from the app's **📱 Connect** modal instead—it also sets up automatic PC syncing whenever your PC is on.)*
+
+3. **Add Steam Launch Options (Auto-Start & Battery-Safe Auto-Stop)**
+   - In Steam, go to **Battle Brothers → Gear Icon → Properties → Launch Options** and paste:
+     ```text
+     /home/deck/bb-bro-builder/steamdeck/launch-bb.sh %command%
+     ```
+   - Whenever you launch *Battle Brothers*, the zero-dependency Python 3 server starts silently in the background on port `8766` and shuts itself down ~30 seconds after you exit the game to save battery.
+
+### Part 2 — Playing 100% Offline (Airplane / Train / No Data)
+
+1. **Bridge Your Phone & Steam Deck With Mobile Hotspot**
+   - Turn on your phone's **Mobile Hotspot** *(this works even with Mobile Data OFF or in Airplane Mode with Wi-Fi/Hotspot re-enabled—no internet is used)*.
+   - On your Steam Deck, connect to your phone's hotspot Wi-Fi.
+
+2. **Find Your Steam Deck's Hotspot IP (5 Seconds)**
+   - On your **phone:** open **Hotspot → Connected Devices** and note the IP shown for `steamdeck` (e.g., `10.x.x.x` or `192.168.x.x`).
+   - *(Or on **Steam Deck:** **Settings → Internet** → select your hotspot → **IP Address**.)*
+
+3. **Launch Battle Brothers & Open on Your Phone**
+   - Start *Battle Brothers* on your Steam Deck and load your campaign.
+   - In your phone's browser (Chrome / Safari), open:
+     ```text
+     http://<your-deck-ip>:8766/
+     ```
+     *(Use plain **`http://`**, not `https://`. On some phones `http://steamdeck.local:8766/` also works without looking up the IP!)*
+
+4. **Press `F5` (Quicksave) to Sync Live**
+   - Whenever you hire a recruit, level up a brother, pick perks, or take an injury, press **`F5`** (or make any normal save).
+   - Within ~5 seconds, your phone refreshes automatically with updated Level 11 projections, perk plans, and potential tiers—**completely offline**.
+
+### Offline Troubleshooting
+- **"No roster loaded yet" on first open:** Press **`F5`** once in-game. After the first dump, the Deck caches your latest roster so future launches populate immediately.
+- **Browser can't reach the page:** Make sure you used `http://` (not `https://`), included `:8766`, and that *Battle Brothers* is currently running on your Steam Deck.
+- **Hotspot IP changed on a new trip:** Check **Hotspot → Connected Devices** on your phone for the new IP (or type it into the app's offline **Hotspot Deck** box).
+
+---
+
 ## Security & Privacy Notes
 
 - **PIN-Protected by Default:** A random 4-digit PIN is generated in `data\pin.json` on first run (never committed to Git). All API endpoints require `X-BB-Pin` (or `?pin=`) with retry delay and 30-second lockout after 5 failed attempts.

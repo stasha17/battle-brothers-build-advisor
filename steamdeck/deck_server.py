@@ -24,7 +24,8 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = SCRIPT_DIR if os.path.isfile(os.path.join(SCRIPT_DIR, "index.html")) else os.path.dirname(SCRIPT_DIR)
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
 CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
