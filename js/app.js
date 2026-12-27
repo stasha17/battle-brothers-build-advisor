@@ -7,8 +7,20 @@
   const DUMP_CACHE_KEY = 'bb_advisor_cached_dumps_v1';
   const HOTSPOT_IP_KEY = 'bb_advisor_hotspot_ip_v1';
   const QUICK_CONNECT_KEY = 'bb_advisor_quick_connect_v1';
+  const SKIN_STORAGE_KEY = 'bb_advisor_skin_v1';
   const isHttp = window.location.protocol === 'http:' || window.location.protocol === 'https:';
   const isKnownStaticHost = /\.github\.io$/i.test(window.location.hostname || '');
+
+  const SKINS = [
+    { id: 'dark_iron', icon: '⚔', name: 'Dark Iron', subtitle: 'Forged iron & amber', themeColor: '#15120f', swatches: ['#161412', '#e09a3c', '#534537'] },
+    { id: 'bloody_armor', icon: '🩸', name: 'Bloody Armor', subtitle: 'Scarred plate & crimson', themeColor: '#171012', swatches: ['#171012', '#cc3a3a', '#692e33'] },
+    { id: 'old_mace', icon: '🔨', name: 'Old Mace', subtitle: 'Hammered bronze & oak', themeColor: '#1c150f', swatches: ['#1c150f', '#c9923e', '#6e5334'] },
+    { id: 'rusty_flail', icon: '⛓', name: 'Rusty Flail', subtitle: 'Oxidized rust & ember', themeColor: '#1e130e', swatches: ['#1e130e', '#d96a2b', '#52b5a4'] },
+    { id: 'new_steel', icon: '🛡', name: 'New Steel', subtitle: 'Polished plate & cobalt', themeColor: '#151c24', swatches: ['#151c24', '#6daee8', '#4e637d'] },
+    { id: 'parchment', icon: '📜', name: 'Campaign Parchment', subtitle: 'Aged vellum & sepia ink', themeColor: '#dfd0b2', swatches: ['#f4ebd8', '#9e2c22', '#927750'] }
+  ];
+  const SKINS_BY_ID = {};
+  SKINS.forEach((sk) => { SKINS_BY_ID[sk.id] = sk; });
 
   function resolveModeId(raw) {
     const map = (window.BB_DATA && window.BB_DATA.MODES_BY_ID) || {};
@@ -50,6 +62,7 @@
     filter: 'all',
     buildFilter: null,
     buildPack: 'youtube_meta', // Any id from BB_DATA.MODES_BY_ID
+    skin: 'dark_iron',
     search: '',
     sort: 'order',
     respectPerks: true,
@@ -128,12 +141,17 @@
       if (savedHip && savedHip.trim()) state.hotspotIp = savedHip.trim();
     } catch (_) { /* ignore */ }
     try {
+      const savedSkin = localStorage.getItem(SKIN_STORAGE_KEY);
+      if (savedSkin && SKINS_BY_ID[savedSkin]) state.skin = savedSkin;
+    } catch (_) { /* ignore */ }
+    try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed.lockedBuilds) state.lockedBuilds = parsed.lockedBuilds;
         if (parsed.notes) state.notes = parsed.notes;
         if (parsed.buildPack) state.buildPack = resolveModeId(parsed.buildPack);
+        if (parsed.skin && SKINS_BY_ID[parsed.skin] && !localStorage.getItem(SKIN_STORAGE_KEY)) state.skin = parsed.skin;
         if (parsed.sourceMode === 'deck' || parsed.sourceMode === 'auto') state.sourceMode = parsed.sourceMode;
         if (typeof parsed.deckUrl === 'string') state.deckUrl = parsed.deckUrl;
         if (Array.isArray(parsed.manualBros)) state.manualBros = parsed.manualBros;
@@ -194,6 +212,7 @@
       lockedBuilds: state.lockedBuilds,
       notes: state.notes,
       buildPack: state.buildPack,
+      skin: state.skin,
       sourceMode: state.sourceMode,
       deckUrl: state.deckUrl,
       manualBros: state.manualBros
@@ -807,7 +826,7 @@
     });
 
     const parts = [];
-    parts.push(`<span class="comp-chip ${state.filter === 'keepers' && !state.buildFilter ? 'active' : ''}" data-quick-filter="keepers" style="border-color:rgba(246,196,83,0.45); color:#ffe299;">⭐ Keepers (S/A): <strong>${keepers}</strong></span>`);
+    parts.push(`<span class="comp-chip comp-keeper ${state.filter === 'keepers' && !state.buildFilter ? 'active' : ''}" data-quick-filter="keepers">⭐ Keepers (S/A): <strong>${keepers}</strong></span>`);
     parts.push(`<span class="comp-chip atk ${state.filter === 'Attack' && !state.buildFilter ? 'active' : ''}" data-quick-role="Attack">⚔ Attack: <strong>${atk}</strong></span>`);
     parts.push(`<span class="comp-chip def ${state.filter === 'Defense' && !state.buildFilter ? 'active' : ''}" data-quick-role="Defense">🛡 Defense: <strong>${def}</strong></span>`);
     window.BB_DATA.BUILDS.forEach((b) => {
@@ -1571,10 +1590,80 @@
     }
   }
 
+  function renderSkinMenu() {
+    const pop = $('skinPopover');
+    if (!pop) return;
+    pop.innerHTML = `<div class="skin-popover-title">🎨 Equipment Skin</div>` + SKINS.map((sk) => {
+      const active = sk.id === state.skin;
+      return `<button type="button" class="skin-option ${active ? 'active' : ''}" role="menuitem" data-skin-id="${sk.id}">
+        <span class="skin-swatches" aria-hidden="true">
+          <span style="background:${sk.swatches[0]}"></span>
+          <span style="background:${sk.swatches[1]}"></span>
+          <span style="background:${sk.swatches[2]}"></span>
+        </span>
+        <span class="skin-option-text">
+          <span class="skin-option-name">${sk.icon} ${esc(sk.name)}</span>
+          <span class="skin-option-sub">${esc(sk.subtitle)}</span>
+        </span>
+        ${active ? '<span class="skin-option-check">✓</span>' : ''}
+      </button>`;
+    }).join('');
+    pop.querySelectorAll('[data-skin-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applySkin(btn.getAttribute('data-skin-id'), false);
+        closeSkinMenu();
+      });
+    });
+  }
+
+  function closeSkinMenu() {
+    const pop = $('skinPopover');
+    const btn = $('btnSkinMenu');
+    if (pop) pop.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function applySkin(skinId, silent) {
+    const sk = SKINS_BY_ID[skinId] || SKINS_BY_ID.dark_iron;
+    state.skin = sk.id;
+    document.documentElement.dataset.skin = sk.id;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', sk.themeColor);
+    const sw = $('skinTriggerSwatch');
+    if (sw) sw.style.background = `linear-gradient(135deg, ${sk.swatches[1]} 0%, ${sk.swatches[0]} 100%)`;
+    const lbl = $('skinTriggerLabel');
+    if (lbl) lbl.textContent = `${sk.icon} ${sk.name}`;
+    try { localStorage.setItem(SKIN_STORAGE_KEY, sk.id); } catch (_) { /* ignore */ }
+    renderSkinMenu();
+    if (!silent) {
+      saveState();
+      showToast(`Skin: ${sk.icon} ${sk.name}`);
+    }
+  }
+
   // ==================== INIT ====================
   async function init() {
     loadLocalState();
+    applySkin(state.skin, true);
     initManualModal();
+
+    // Wire skin switcher popover
+    const btnSkin = $('btnSkinMenu');
+    const popSkin = $('skinPopover');
+    if (btnSkin && popSkin) {
+      btnSkin.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = popSkin.classList.contains('hidden');
+        popSkin.classList.toggle('hidden', !willOpen);
+        btnSkin.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      });
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#skinSwitcher')) closeSkinMenu();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeSkinMenu();
+      });
+    }
 
     // Wire toolbar controls
     $('btnSync').addEventListener('click', () => syncFromServer(true));

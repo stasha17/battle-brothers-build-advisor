@@ -12,6 +12,12 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <title>Battle Brothers — Bro Build Advisor</title>
   <link rel="stylesheet" href="styles.css" />
+  <script>
+    try {
+      var s = localStorage.getItem('bb_advisor_skin_v1');
+      if (s) document.documentElement.dataset.skin = s;
+    } catch (_) {}
+  </script>
 </head>
 <body>
   <div class="app-shell">
@@ -63,6 +69,15 @@
         <button id="btnGuide" class="btn btn-ghost" title="Trait Icons & Build Archetypes Reference">
           📖 Guide
         </button>
+
+        <div class="skin-switcher" id="skinSwitcher">
+          <button id="btnSkinMenu" class="btn btn-ghost skin-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Change visual skin (Dark Iron, Bloody Armor, Old Mace, Rusty Flail, New Steel, Campaign Parchment)">
+            <span id="skinTriggerSwatch" class="skin-dot"></span>
+            <span id="skinTriggerLabel">⚔ Dark Iron</span>
+            <span class="skin-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="skinPopover" class="skin-popover hidden" role="menu" aria-label="Choose Advisor Skin"></div>
+        </div>
       </div>
     </header>
 

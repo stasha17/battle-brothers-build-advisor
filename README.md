@@ -41,6 +41,7 @@ A zero-dependency web app, installable Android PWA, and live second-screen compa
   4. Perk Progression (2-pass matching, prominent `OFF-PLAN` rows, high-visibility `✓ Picked` vs `(not picked)` alternates) & Stat Leveling
 - **Permanent Injuries & Water Skin Preview:** Accurate `%` multipliers for all 11 official permanent injuries (e.g., *Broken Elbow Joint*, *Partly Collapsed Lung*, *Missing Finger*, *Brain Damage*) plus a 1-click **`🧪 Preview w/ Water Skin`** toggle.
 - **Bro Potential Tiers (`S / A / B / C / D`):** Calibrated across 5 tracks (Melee Frontline, Tank, Ranged DPS, Init Assassin, Bannerman) with `Keepers (S/A)` filtering and sorting.
+- **6 One-Click Equipment Skins:** Switch instantly between **Dark Iron**, **Bloody Armor**, **Old Mace**, **Rusty Flail**, **New Steel**, and **Campaign Parchment** (warm aged vellum & sepia ink).
 - **Offline-Ready PWA & Steam Deck Companion:** Works on desktop, tablet, and phone (with optional Steam Deck `F5` relay over Wi-Fi or offline hotspot mode).
 
 ---
