@@ -1,6 +1,6 @@
 # Battle Brothers Build Advisor
 
-![Battle Brothers Build Advisor](docs/github-hero.png)
+![Battle Brothers Build Advisor](docs/hero-banner-v2.png)
 
 A zero-dependency web app, installable Android PWA, and live second-screen companion for **Battle Brothers**. Evaluate every mercenary's Level 11 stat projection, potential tier, permanent injuries, and perk progression across **13 Build Modes** and **21 Archetypes** — complete with bespoke heraldic SVG crests crediting the YouTube and `r/BattleBrothers` build masters who inspired them.
 
