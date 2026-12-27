@@ -1203,9 +1203,9 @@ textarea:focus {
   background: rgba(90, 184, 120, 0.1);
 }
 .perk-row.offplan {
-  border-color: rgba(230, 179, 76, 0.72);
-  background: rgba(230, 179, 76, 0.12);
-  box-shadow: inset 3px 0 0 var(--warn);
+  border-color: rgba(238, 82, 82, 0.72);
+  background: linear-gradient(90deg, rgba(218, 52, 52, 0.24) 0%, rgba(185, 38, 38, 0.11) 68%, rgba(135, 22, 22, 0.06) 100%);
+  box-shadow: inset 3px 0 0 #ef5353, 0 0 12px rgba(220, 48, 48, 0.16);
 }
 .perk-row.next {
   border-color: var(--amber-bright);
@@ -1229,7 +1229,11 @@ textarea:focus {
   letter-spacing: 0.3px;
 }
 .perk-row.picked .perk-status { background: var(--good-soft); color: #8ee3a7; }
-.perk-row.offplan .perk-status { background: rgba(230, 179, 76, 0.25); color: #ffe094; }
+.perk-row.offplan .perk-status {
+  background: rgba(224, 58, 58, 0.30);
+  color: #ffc0c0;
+  border: 1px solid rgba(248, 113, 113, 0.65);
+}
 .perk-row.next .perk-status { background: var(--amber); color: #161008; }
 .perk-row.planned .perk-status { background: rgba(255, 255, 255, 0.06); color: var(--text-muted); }
 
@@ -1247,8 +1251,52 @@ textarea:focus {
   font-weight: 800;
 }
 .perk-offplan-label {
-  color: #ffe094;
+  color: #ffb8b8;
   font-weight: 800;
+}
+.perk-suboptimal-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffd0d0;
+  background: rgba(220, 38, 38, 0.26);
+  border: 1px solid rgba(248, 113, 113, 0.62);
+}
+.callout-perk-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.callout-perk-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(90, 184, 120, 0.16);
+  border: 1px solid rgba(90, 184, 120, 0.45);
+  color: #a8f0bd;
+}
+.callout-perk-pill.offplan {
+  background: rgba(220, 38, 38, 0.24);
+  border: 1px solid rgba(248, 113, 113, 0.7);
+  color: #ffc2c2;
+  box-shadow: 0 0 8px rgba(220, 38, 38, 0.2);
+}
+.missing-perks-banner {
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(230, 179, 76, 0.12);
+  border: 1px solid rgba(230, 179, 76, 0.55);
+  color: #f6d58b;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 .perk-not-picked {
   display: inline-flex;
@@ -2459,9 +2507,15 @@ html[data-skin="parchment"] .perk-row.picked .perk-status {
   background: rgba(34, 102, 57, 0.16);
   color: #164f2a;
 }
+html[data-skin="parchment"] .perk-row.offplan {
+  background: linear-gradient(90deg, rgba(190, 36, 36, 0.20) 0%, rgba(185, 38, 38, 0.08) 72%, rgba(185, 38, 38, 0.03) 100%);
+  border-color: rgba(175, 36, 36, 0.72);
+  box-shadow: inset 3px 0 0 #b02323;
+}
 html[data-skin="parchment"] .perk-row.offplan .perk-status {
-  background: rgba(148, 98, 16, 0.22);
-  color: #5e3b04;
+  background: rgba(175, 32, 32, 0.22);
+  color: #7a1111;
+  border-color: rgba(166, 34, 34, 0.65);
 }
 html[data-skin="parchment"] .perk-row.next .perk-status {
   background: #8f241c;
@@ -2472,7 +2526,28 @@ html[data-skin="parchment"] .perk-row.planned .perk-status {
   color: #4c3723;
 }
 html[data-skin="parchment"] .perk-picked-label { color: #16542b; }
-html[data-skin="parchment"] .perk-offplan-label { color: #6e4505; }
+html[data-skin="parchment"] .perk-offplan-label { color: #7a1111; }
+html[data-skin="parchment"] .perk-suboptimal-pill {
+  color: #7a1111;
+  background: rgba(175, 32, 32, 0.18);
+  border-color: rgba(166, 34, 34, 0.6);
+}
+html[data-skin="parchment"] .callout-perk-pill {
+  background: rgba(34, 102, 57, 0.14);
+  border-color: rgba(37, 110, 62, 0.5);
+  color: #164f2a;
+}
+html[data-skin="parchment"] .callout-perk-pill.offplan {
+  background: rgba(175, 32, 32, 0.2);
+  border-color: rgba(166, 34, 34, 0.7);
+  color: #7a1111;
+  box-shadow: none;
+}
+html[data-skin="parchment"] .missing-perks-banner {
+  background: rgba(176, 114, 16, 0.14);
+  border-color: rgba(148, 98, 16, 0.55);
+  color: #5e3b04;
+}
 html[data-skin="parchment"] .check-item.pass { color: #164f2a; }
 html[data-skin="parchment"] .check-item.warn { color: #6e4505; }
 html[data-skin="parchment"] .check-item.fail { color: #8c1f17; }

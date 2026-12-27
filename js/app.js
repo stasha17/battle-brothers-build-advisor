@@ -1065,15 +1065,31 @@
       </div>`;
     }
 
-    // Off-plan picked perks displayed prominently at the TOP so already-picked perks are NEVER hidden
+    // Off-plan picked perks displayed prominently at the TOP with a red-hazed "NOT OPTIMAL" warning
+    const offplanSet = new Set(plan.offPlanPerks.map((op) => window.BB_DATA.normalizePerkName(op).toLowerCase()));
     const offplanTopRowsHtml = plan.offPlanPerks.map((op) => `<div class="perk-row offplan">
       <div class="perk-lvl">Taken</div>
-      <div class="perk-status">OFF-PLAN</div>
+      <div class="perk-status">NOT OPTIMAL</div>
       <div>
-        <div class="perk-name"><span class="perk-offplan-label">✓ Picked: ${esc(op)}</span> <span class="perk-not-picked">not in ${esc(activeBuild.shortName)} plan</span></div>
-        <div class="perk-note">Already chosen in-game — counts toward your 10 total perks (skip 1 flex perk later).</div>
+        <div class="perk-name"><span class="perk-offplan-label">✓ Picked: ${esc(op)}</span> <span class="perk-suboptimal-pill">Off-plan for ${esc(activeBuild.shortName)}</span></div>
+        <div class="perk-note">Already chosen in-game — does not fit optimal ${esc(activeBuild.shortName)} plan (counts toward your 10 perks; skip 1 flex perk later).</div>
       </div>
     </div>`).join('');
+
+    // Detect perks spent in-game that were omitted by older mod_roster_dump v1.0.0
+    const expectedSpentPerks = Math.max(0, (bro.level || 1) - 1 - (bro.perkPts || 0));
+    const missingPerkCount = (bro.source !== 'manual') ? Math.max(0, expectedSpentPerks - bro.perks.length) : 0;
+    const missingPerksBannerHtml = missingPerkCount > 0
+      ? `<div class="missing-perks-banner">⚠ <strong>${missingPerkCount} spent perk${missingPerkCount === 1 ? '' : 's'} missing from <code>log.html</code></strong> (${bro.perks.length} exported vs ${expectedSpentPerks} spent at Lvl ${bro.level}${bro.perkPts ? `, ${bro.perkPts} unspent` : ''}). Restart Battle Brothers with updated <strong>mod_roster_dump v1.0.1</strong> and press <code>F5</code> to export hidden perks like <em>Fast Adaptation</em>, <em>Quick Hands</em>, and <em>Bags &amp; Belts</em>.</div>`
+      : '';
+
+    // Section 2 picked-perk pills (red-hazed if off-plan for active build)
+    const calloutPerksHtml = bro.perks.length
+      ? `<div class="callout-perk-list">${bro.perks.map((p) => {
+          const isOff = offplanSet.has(window.BB_DATA.normalizePerkName(p).toLowerCase());
+          return `<span class="callout-perk-pill ${isOff ? 'offplan' : ''}" title="${isOff ? 'Chosen in-game, off-plan / not optimal for ' + esc(activeBuild.shortName) : 'Matches ' + esc(activeBuild.shortName) + ' plan'}">${isOff ? '⚠ ' : '✓ '}${esc(p)}</span>`;
+        }).join('')}</div>`
+      : 'None yet';
 
     // Perk timeline rows (high-visibility Picked vs Not-Picked alternates)
     const perkRowsHtml = offplanTopRowsHtml + plan.slots.map((sl) => {
@@ -1225,8 +1241,8 @@
             <div class="callout-val">${proj.estHpWith3Rolls} → <strong>${proj.estHpWithColossus} HP</strong></div>
           </div>
           <div class="callout-box">
-            <div class="callout-label">Perks Picked (${bro.perks.length}/10)</div>
-            <div class="callout-val" style="font-size:11.5px; font-weight:600;">${bro.perks.length ? esc(bro.perks.join(', ')) : 'None yet'}</div>
+            <div class="callout-label">Perks Picked (${bro.perks.length}/10${missingPerkCount > 0 ? ` · ${missingPerkCount} missing` : ''})</div>
+            <div class="callout-val" style="font-size:11.5px; font-weight:600;">${calloutPerksHtml}</div>
           </div>
         </div>
 
@@ -1259,6 +1275,7 @@
 
         <div class="perk-leveling-grid">
           <div>
+            ${missingPerksBannerHtml}
             <div class="perk-list">${perkRowsHtml}</div>
             ${offplanHtml}
           </div>
