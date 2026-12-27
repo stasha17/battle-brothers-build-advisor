@@ -1,9 +1,29 @@
 # Battle Brothers Build Advisor
 
+![Battle Brothers Build Advisor](docs/github-hero.png)
+
 A zero-dependency web app, installable Android PWA, and live second-screen companion for **Battle Brothers**. Evaluate every mercenary's Level 11 stat projection, potential tier, permanent injuries, and perk progression across **13 Build Modes** and **21 Archetypes** — complete with bespoke heraldic SVG crests crediting the YouTube and `r/BattleBrothers` build masters who inspired them.
 
 - **Live Web Demo (GitHub Pages — Paste & Tryout Mode):** `https://stasha17.github.io/battle-brothers-build-advisor/`
 - **Companion Mod (Required for Live `F5` Sync):** **[Roster Log Exporter (`mod_roster_dump`) on Nexus Mods](https://www.nexusmods.com/battlebrothers/mods/1382)** *(requires [Modern Hooks v0.7.0+](https://www.nexusmods.com/battlebrothers/mods/681); Paste & Manual Tryout modes work with zero mods)*
+
+---
+
+## Screenshots
+
+### Desktop 4-Part Evaluation & Stat Projection
+![Desktop Evaluation View](docs/screenshot-desktop.png)
+
+### Recommended Build Archetypes with Creator Crests
+![Recommended Build Archetypes](docs/screenshot-desktop-builds.png)
+
+### Build Masters & Credits Hall of Fame (13 Custom Heraldic Crests)
+![Build Masters Hall of Fame](docs/screenshot-masters.png)
+
+### Mobile / Tablet Second-Screen Companion
+<p align="center">
+  <img src="docs/screenshot-mobile.png" alt="Mobile Second-Screen Companion" width="320" />
+</p>
 
 ---
 

@@ -344,7 +344,10 @@
         saveQuickConnect(data.quickConnect);
       }
       const urls = Array.isArray(data && data.lanUrls) ? data.lanUrls : [];
-      if (urls.length > 0) {
+      const hideIp = /(?:^|[?&])hideip=1(?:&|$)/i.test(window.location.search || '');
+      if (hideIp) {
+        $('tabletUrlText').textContent = 'Connect';
+      } else if (urls.length > 0) {
         const shortLabel = urls[0].replace(/^https?:\/\//i, '').replace(/\/$/, '');
         $('tabletUrlText').textContent = shortLabel;
       } else if (data && data.sourceName) {
