@@ -30,6 +30,13 @@ echo   PC Browser:     http://127.0.0.1:%PORT%/
 echo   Tablet / Wi-Fi: http://^<YOUR-PC-LAN-IP^>:%PORT%/ (exact URL shown in server window or Connect modal)
 echo   Optional HTTPS: Configure Tailscale Funnel via enable-android-https.bat
 echo.
-echo   Launching Battle Brothers via Steam...
-start "" "steam://rungameid/365360"
+
+:: Never double-launch Battle Brothers if it is already running
+powershell -NoProfile -Command "if (Get-Process -Name 'BattleBrothers' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"
+if %errorLevel%==0 (
+    echo   Battle Brothers is already running - skipping game launch.
+) else (
+    echo   Launching Battle Brothers via Steam...
+    start "" "steam://rungameid/365360"
+)
 timeout /t 4 >nul

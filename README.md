@@ -55,8 +55,7 @@ Open the live GitHub Pages URL (or double-click `index.html` locally). You can i
 
 ### Option 2: Windows PC Live `F5` Sync (+ Tablet / Phone on Home Wi-Fi)
 1. Install **[Roster Log Exporter (`mod_roster_dump`)](https://www.nexusmods.com/battlebrothers/mods/1382)** and **[Modern Hooks](https://www.nexusmods.com/battlebrothers/mods/681)** in `Battle Brothers\data\`.
-2. Double-click **`Battle Brothers AI Launcher.bat`** to start the lightweight PowerShell server (`server.ps1` on port `8766`, zero admin required) and launch Battle Brothers.
-   - *(Optional)* Run **`install-pc-autostart.bat`** to automatically start the advisor in the background whenever `BattleBrothers.exe` launches via Steam. *(Remove anytime with `uninstall-pc-autostart.bat`.)*
+2. Run **`install-pc-autostart.bat`** *(recommended)* so `server.ps1` starts silently at Windows login (~0% idle CPU, ~30 MB RAM, single-instance safe, 0 AI tokens) — then just launch Battle Brothers normally from Steam and your bookmark/tablet/phone/Steam Deck relay are always ready. *(Remove anytime with `uninstall-pc-autostart.bat`, or launch on demand with `Battle Brothers AI Launcher.bat`, which skips launching the game if it's already open.)*
 3. *(Optional, for phone/tablet on home Wi-Fi)* Double-click **`allow-tablet-firewall.bat`** once to allow inbound TCP port `8766` on your Private/Home network.
 4. On your first visit, unlock using the 4-digit PIN stored locally in `data\pin.json` (auto-generated on first launch).
 

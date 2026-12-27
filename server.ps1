@@ -5,6 +5,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Single-instance guard so login startup & launcher never spawn duplicate servers
+$MutexName = "Global\BattleBrothersBuildAdvisorServer_$Port"
+$MutexCreatedNew = $false
+$ServerMutex = New-Object System.Threading.Mutex($true, $MutexName, [ref]$MutexCreatedNew)
+if (-not $MutexCreatedNew) {
+    Write-Host "Battle Brothers Build Advisor server is already running on port $Port." -ForegroundColor Yellow
+    $ServerMutex.Dispose()
+    exit 0
+}
+
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DataDir = Join-Path $RootDir 'data'
 $StatePath = Join-Path $DataDir 'state.json'
@@ -859,5 +870,11 @@ try {
         }
     }
 } finally {
-    $Listener.Stop()
+    if ($Listener) {
+        try { $Listener.Stop() } catch { }
+    }
+    if ($ServerMutex) {
+        try { $ServerMutex.ReleaseMutex() | Out-Null } catch { }
+        try { $ServerMutex.Dispose() } catch { }
+    }
 }
