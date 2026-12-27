@@ -1,0 +1,10 @@
+# Local runtime state, PIN, saved rosters, and private LAN/Tailscale config
+data/
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db
+
+# Nexus Mods promotional cover image (hosted on Nexus, not part of app runtime)
+nexus-mod-cover.png

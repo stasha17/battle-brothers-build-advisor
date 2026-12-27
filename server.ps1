@@ -1,0 +1,863 @@
+param(
+    [int]$Port = 8766,
+    [string]$LogPath = '',
+    [string]$ModsDir = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$DataDir = Join-Path $RootDir 'data'
+$StatePath = Join-Path $DataDir 'state.json'
+$PushedDumpsPath = Join-Path $DataDir 'pushed-dumps.json'
+$LastPcDumpPath = Join-Path $DataDir 'last-pc-dump.json'
+$PinPath = Join-Path $DataDir 'pin.json'
+$LocalConfigPath = Join-Path $DataDir 'local-config.json'
+$script:FailedPinAttempts = 0
+$script:LockoutUntilUtc = [DateTime]::MinValue
+
+if (-not (Test-Path -LiteralPath $DataDir)) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+}
+
+function Load-LocalConfig {
+    $cfg = @{
+        tailscaleHttpsUrl = ''
+        pcWifiIp          = ''
+        homeDeckIp        = ''
+        hotspotIp         = ''
+        modsDir           = ''
+    }
+    if (Test-Path -LiteralPath $LocalConfigPath) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8)
+            $obj = $raw | ConvertFrom-Json
+            if ($obj.tailscaleHttpsUrl) { $cfg.tailscaleHttpsUrl = [string]$obj.tailscaleHttpsUrl }
+            if ($obj.pcWifiIp)          { $cfg.pcWifiIp = [string]$obj.pcWifiIp }
+            if ($obj.homeDeckIp)        { $cfg.homeDeckIp = [string]$obj.homeDeckIp }
+            if ($obj.hotspotIp)         { $cfg.hotspotIp = [string]$obj.hotspotIp }
+            if ($obj.modsDir)           { $cfg.modsDir = [string]$obj.modsDir }
+        } catch { }
+    }
+    return $cfg
+}
+
+$LocalCfg = Load-LocalConfig
+$TailscaleHttpsUrl = $LocalCfg.tailscaleHttpsUrl
+
+if (-not $LogPath) {
+    $docsDir = [Environment]::GetFolderPath('MyDocuments')
+    $LogPath = Join-Path $docsDir 'Battle Brothers\log.html'
+}
+
+if (-not $ModsDir) {
+    if ($LocalCfg.modsDir) {
+        $ModsDir = $LocalCfg.modsDir
+    } else {
+        $candidates = @(
+            'C:\Program Files (x86)\Steam\steamapps\common\Battle Brothers\data',
+            'C:\SteamLibrary\steamapps\common\Battle Brothers\data',
+            'D:\SteamLibrary\steamapps\common\Battle Brothers\data',
+            'E:\SteamLibrary\steamapps\common\Battle Brothers\data'
+        )
+        foreach ($cand in $candidates) {
+            if (Test-Path -LiteralPath $cand) {
+                $ModsDir = $cand
+                break
+            }
+        }
+        if (-not $ModsDir) { $ModsDir = $candidates[0] }
+    }
+}
+
+$MimeTypes = @{
+    '.html'        = 'text/html; charset=utf-8'
+    '.htm'         = 'text/html; charset=utf-8'
+    '.css'         = 'text/css; charset=utf-8'
+    '.js'          = 'application/javascript; charset=utf-8'
+    '.json'        = 'application/json; charset=utf-8'
+    '.webmanifest' = 'application/manifest+json; charset=utf-8'
+    '.svg'         = 'image/svg+xml'
+    '.png'         = 'image/png'
+    '.ico'         = 'image/x-icon'
+    '.txt'         = 'text/plain; charset=utf-8'
+    '.sh'          = 'text/plain; charset=utf-8'
+    '.py'          = 'text/plain; charset=utf-8'
+    '.zip'         = 'application/zip'
+}
+
+function Get-LanUrls {
+    param([int]$PortNum)
+    $ips = New-Object System.Collections.ArrayList
+    try {
+        $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+        foreach ($nic in $nics) {
+            if ($nic.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) { continue }
+            if ($nic.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback) { continue }
+            $props = $nic.GetIPProperties()
+            foreach ($ua in $props.UnicastAddresses) {
+                if ($ua.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                    $ip = $ua.Address.IPAddressToString
+                    if ($ip -notlike '127.*' -and $ip -notlike '169.254.*' -and -not $ips.Contains($ip)) {
+                        [void]$ips.Add($ip)
+                    }
+                }
+            }
+        }
+    } catch { }
+    # Sort so 192.168.* / 10.* appear before Tailscale (100.*)
+    $sorted = @($ips | Sort-Object {
+        if ($_ -like '192.168.*') { "0_$_" }
+        elseif ($_ -like '10.*') { "1_$_" }
+        elseif ($_ -like '172.*') { "2_$_" }
+        else { "3_$_" }
+    })
+    $urls = @($sorted | ForEach-Object { "http://${_}:$PortNum/" })
+    return ,$urls
+}
+
+function Get-StatusText {
+    param([int]$Code)
+    switch ($Code) {
+        200 { 'OK' }
+        204 { 'No Content' }
+        400 { 'Bad Request' }
+        401 { 'Unauthorized' }
+        403 { 'Forbidden' }
+        404 { 'Not Found' }
+        405 { 'Method Not Allowed' }
+        429 { 'Too Many Requests' }
+        default { 'Internal Server Error' }
+    }
+}
+
+function Send-HttpBytes {
+    param(
+        [System.Net.Sockets.NetworkStream]$Stream,
+        [byte[]]$Bytes,
+        [string]$ContentType,
+        [int]$StatusCode = 200
+    )
+    $reason = Get-StatusText -Code $StatusCode
+    $headerText = "HTTP/1.1 $StatusCode $reason`r`n" +
+                  "Content-Type: $ContentType`r`n" +
+                  "Content-Length: $($Bytes.Length)`r`n" +
+                  "Cache-Control: no-store`r`n" +
+                  "Access-Control-Allow-Origin: *`r`n" +
+                  "Access-Control-Allow-Methods: GET, POST, OPTIONS`r`n" +
+                  "Access-Control-Allow-Headers: Content-Type, X-BB-Pin`r`n" +
+                  "Connection: close`r`n`r`n"
+    $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($headerText)
+    $Stream.Write($headerBytes, 0, $headerBytes.Length)
+    if ($Bytes.Length -gt 0) {
+        $Stream.Write($Bytes, 0, $Bytes.Length)
+    }
+    $Stream.Flush()
+}
+
+function Send-HttpJson {
+    param(
+        [System.Net.Sockets.NetworkStream]$Stream,
+        $Object,
+        [int]$StatusCode = 200
+    )
+    $json = $Object | ConvertTo-Json -Depth 10 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    Send-HttpBytes -Stream $Stream -Bytes $bytes -ContentType 'application/json; charset=utf-8' -StatusCode $StatusCode
+}
+
+function Find-HeaderEnd {
+    param([byte[]]$Buffer, [int]$Length)
+    for ($i = 0; $i -le ($Length - 4); $i++) {
+        if ($Buffer[$i] -eq 13 -and $Buffer[$i + 1] -eq 10 -and $Buffer[$i + 2] -eq 13 -and $Buffer[$i + 3] -eq 10) {
+            return $i
+        }
+    }
+    return -1
+}
+
+function Read-HttpRequest {
+    param([System.Net.Sockets.NetworkStream]$Stream)
+    $ms = New-Object System.IO.MemoryStream
+    $chunk = New-Object byte[] 8192
+    $headerEnd = -1
+
+    try {
+        while ($headerEnd -lt 0 -and $ms.Length -lt 65536) {
+            $n = $Stream.Read($chunk, 0, $chunk.Length)
+            if ($n -le 0) { break }
+            $ms.Write($chunk, 0, $n)
+            $arr = $ms.ToArray()
+            $headerEnd = Find-HeaderEnd -Buffer $arr -Length $arr.Length
+        }
+        if ($headerEnd -lt 0) { return $null }
+
+        $allBytes = $ms.ToArray()
+        $headerStr = [System.Text.Encoding]::ASCII.GetString($allBytes, 0, $headerEnd)
+        $lines = $headerStr -split "`r`n"
+        if ($lines.Count -eq 0) { return $null }
+
+        $reqParts = $lines[0] -split ' '
+        if ($reqParts.Count -lt 2) { return $null }
+        $method = $reqParts[0].ToUpperInvariant()
+        $rawTarget = $reqParts[1]
+
+        $urlPath = $rawTarget
+        $queryStr = ''
+        $qIdx = $rawTarget.IndexOf('?')
+        if ($qIdx -ge 0) {
+            $urlPath = $rawTarget.Substring(0, $qIdx)
+            $queryStr = $rawTarget.Substring($qIdx + 1)
+        }
+        $urlPath = [System.Uri]::UnescapeDataString($urlPath)
+
+        $query = @{}
+        if ($queryStr) {
+            foreach ($pair in ($queryStr -split '&')) {
+                if (-not $pair) { continue }
+                $eq = $pair.IndexOf('=')
+                if ($eq -ge 0) {
+                    $k = [System.Uri]::UnescapeDataString($pair.Substring(0, $eq).Replace('+', ' '))
+                    $v = [System.Uri]::UnescapeDataString($pair.Substring($eq + 1).Replace('+', ' '))
+                    $query[$k] = $v
+                } else {
+                    $k = [System.Uri]::UnescapeDataString($pair.Replace('+', ' '))
+                    $query[$k] = ''
+                }
+            }
+        }
+
+        $headers = @{}
+        for ($i = 1; $i -lt $lines.Count; $i++) {
+            $colon = $lines[$i].IndexOf(':')
+            if ($colon -gt 0) {
+                $hk = $lines[$i].Substring(0, $colon).Trim().ToLowerInvariant()
+                $hv = $lines[$i].Substring($colon + 1).Trim()
+                $headers[$hk] = $hv
+            }
+        }
+
+        $contentLength = 0
+        if ($headers.ContainsKey('content-length')) {
+            [void][int]::TryParse($headers['content-length'], [ref]$contentLength)
+        }
+
+        $bodyStart = $headerEnd + 4
+        $alreadyHave = $allBytes.Length - $bodyStart
+        $bodyBytes = New-Object byte[] 0
+        if ($contentLength -gt 0 -and $contentLength -le 524288) {
+            $bodyMs = New-Object System.IO.MemoryStream
+            if ($alreadyHave -gt 0) {
+                $copyLen = [Math]::Min($alreadyHave, $contentLength)
+                $bodyMs.Write($allBytes, $bodyStart, $copyLen)
+            }
+            while ($bodyMs.Length -lt $contentLength) {
+                $need = [Math]::Min($chunk.Length, $contentLength - [int]$bodyMs.Length)
+                $n = $Stream.Read($chunk, 0, $need)
+                if ($n -le 0) { break }
+                $bodyMs.Write($chunk, 0, $n)
+            }
+            $bodyBytes = $bodyMs.ToArray()
+            $bodyMs.Dispose()
+        }
+
+        return @{
+            Method        = $method
+            Path          = $urlPath
+            Query         = $query
+            Headers       = $headers
+            ContentLength = $contentLength
+            Body          = [System.Text.Encoding]::UTF8.GetString($bodyBytes)
+        }
+    } finally {
+        $ms.Dispose()
+    }
+}
+
+function Read-SharedText {
+    param([string]$Path)
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+        try {
+            return $sr.ReadToEnd()
+        } finally {
+            $sr.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Extract-RosterDumps {
+    param([string]$Html)
+    $results = New-Object System.Collections.ArrayList
+    $pattern = '=== ROSTER_DUMP_START\s*\(Day\s*(\d+),\s*Bros:\s*(\d+)\)\s*===([\s\S]*?)=== ROSTER_DUMP_END ==='
+    $matches = [regex]::Matches($Html, $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $timePattern = '<div class="time">([^<]+)</div>'
+
+    foreach ($m in $matches) {
+        $idx = $m.Index
+        $start = [Math]::Max(0, $idx - 220)
+        $before = $Html.Substring($start, $idx - $start)
+        $timeMatches = [regex]::Matches($before, $timePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        $ts = ''
+        if ($timeMatches.Count -gt 0) {
+            $ts = $timeMatches[$timeMatches.Count - 1].Groups[1].Value.Trim()
+        }
+        [void]$results.Add(@{
+            day           = [int]$m.Groups[1].Value
+            reportedCount = [int]$m.Groups[2].Value
+            timestamp     = $ts
+            source        = 'PC'
+            rawText       = $m.Value
+        })
+    }
+    return ,$results.ToArray()
+}
+
+function Load-PushedDumps {
+    if (-not (Test-Path -LiteralPath $PushedDumpsPath)) {
+        return ,@()
+    }
+    try {
+        $raw = Read-SharedText -Path $PushedDumpsPath
+        if (-not $raw) { return ,@() }
+        $parsed = $raw | ConvertFrom-Json
+        $arr = New-Object System.Collections.ArrayList
+        foreach ($item in @($parsed)) {
+            if ($item -and $item.rawText) {
+                [void]$arr.Add(@{
+                    day           = [int]$item.day
+                    reportedCount = [int]$item.reportedCount
+                    timestamp     = [string]$item.timestamp
+                    source        = if ($item.source) { [string]$item.source } else { 'Steam Deck' }
+                    pushedAtUtc   = [string]$item.pushedAtUtc
+                    rawText       = [string]$item.rawText
+                })
+            }
+        }
+        return ,$arr.ToArray()
+    } catch {
+        return ,@()
+    }
+}
+
+function Save-LastPcDumps {
+    param([array]$Dumps)
+    if (-not $Dumps -or $Dumps.Length -eq 0) { return }
+    try {
+        $tail = if ($Dumps.Length -gt 10) { $Dumps[($Dumps.Length - 10)..($Dumps.Length - 1)] } else { $Dumps }
+        $payload = @{ savedAtUtc = [DateTime]::UtcNow.ToString('o'); dumps = @($tail) } | ConvertTo-Json -Depth 10 -Compress
+        [System.IO.File]::WriteAllText($LastPcDumpPath, $payload, [System.Text.Encoding]::UTF8)
+    } catch { }
+}
+
+function Load-LastPcDumps {
+    if (-not (Test-Path -LiteralPath $LastPcDumpPath)) { return ,@() }
+    try {
+        $raw = Read-SharedText -Path $LastPcDumpPath
+        if (-not $raw) { return ,@() }
+        $obj = $raw | ConvertFrom-Json
+        $arr = New-Object System.Collections.ArrayList
+        foreach ($d in @($obj.dumps)) {
+            if ($d -and $d.rawText) {
+                [void]$arr.Add(@{
+                    day           = [int]$d.day
+                    reportedCount = [int]$d.reportedCount
+                    timestamp     = [string]$d.timestamp
+                    source        = 'PC'
+                    rawText       = [string]$d.rawText
+                })
+            }
+        }
+        return ,$arr.ToArray()
+    } catch { return ,@() }
+}
+
+function Get-AccessPin {
+    if (Test-Path -LiteralPath $PinPath) {
+        try {
+            $raw = Read-SharedText -Path $PinPath
+            $obj = $raw | ConvertFrom-Json
+            if ($obj -and $obj.pin) {
+                return ([string]$obj.pin).Trim()
+            }
+        } catch { }
+    }
+    $newPin = [string](Get-Random -Minimum 1000 -Maximum 10000)
+    $json = @{ pin = $newPin } | ConvertTo-Json
+    [System.IO.File]::WriteAllText($PinPath, $json, [System.Text.Encoding]::UTF8)
+    return $newPin
+}
+
+function Test-ValidPin {
+    param($Req)
+    $expected = Get-AccessPin
+    if (-not $expected) { return $true }
+    $supplied = ''
+    if ($Req.Headers.ContainsKey('x-bb-pin')) {
+        $supplied = ([string]$Req.Headers['x-bb-pin']).Trim()
+    } elseif ($Req.Query.ContainsKey('pin')) {
+        $supplied = ([string]$Req.Query['pin']).Trim()
+    }
+    if (-not $supplied) { return $false }
+    return ($supplied -ceq $expected)
+}
+
+function Require-ValidPin {
+    param(
+        [System.Net.Sockets.NetworkStream]$Stream,
+        $Req
+    )
+    if (Test-ValidPin -Req $Req) {
+        $script:FailedPinAttempts = 0
+        return $true
+    }
+    if ($script:LockoutUntilUtc -gt [DateTime]::UtcNow) {
+        Send-HttpJson -Stream $Stream -Object @{ ok = $false; authRequired = $true; error = 'Too many failed attempts. Wait 30 seconds.' } -StatusCode 429
+        return $false
+    }
+    Send-HttpJson -Stream $Stream -Object @{ ok = $false; authRequired = $true; error = 'PIN required' } -StatusCode 401
+    return $false
+}
+
+$Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Any, $Port)
+$Listener.Start()
+$null = Get-AccessPin
+
+$LanUrls = Get-LanUrls -PortNum $Port
+Write-Host "Battle Brothers Build Advisor server listening on 0.0.0.0:$Port" -ForegroundColor Yellow
+Write-Host "  Local PC:      http://127.0.0.1:$Port/" -ForegroundColor Green
+foreach ($u in $LanUrls) {
+    Write-Host "  Tablet / LAN:  $u" -ForegroundColor Cyan
+}
+Write-Host "  PIN Protection: ENABLED (stored in data\pin.json)" -ForegroundColor Yellow
+Write-Host "Watching log.html: $LogPath" -ForegroundColor DarkCyan
+Write-Host "If your tablet cannot connect, run allow-tablet-firewall.bat once (as Admin)." -ForegroundColor DarkGray
+Write-Host "Press Ctrl+C to stop." -ForegroundColor DarkGray
+
+try {
+    while ($true) {
+        $Client = $Listener.AcceptTcpClient()
+        try {
+            $Client.ReceiveTimeout = 5000
+            $Client.SendTimeout = 5000
+            $Stream = $Client.GetStream()
+            $Req = Read-HttpRequest -Stream $Stream
+            if ($null -eq $Req) { continue }
+
+            $UrlPath = $Req.Path
+            if ($Req.Method -eq 'OPTIONS') {
+                Send-HttpBytes -Stream $Stream -Bytes ([byte[]]::new(0)) -ContentType 'text/plain' -StatusCode 204
+                continue
+            }
+
+            if ($UrlPath -eq '/api/verify-pin') {
+                if ($Req.Method -ne 'POST') {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed')) -ContentType 'text/plain; charset=utf-8' -StatusCode 405
+                    continue
+                }
+                if ($script:LockoutUntilUtc -gt [DateTime]::UtcNow) {
+                    $waitSec = [Math]::Ceiling(($script:LockoutUntilUtc - [DateTime]::UtcNow).TotalSeconds)
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = "Too many attempts. Try again in ${waitSec}s." } -StatusCode 429
+                    continue
+                }
+                $entered = ''
+                try {
+                    $obj = $Req.Body | ConvertFrom-Json
+                    if ($obj -and $obj.pin) { $entered = ([string]$obj.pin).Trim() }
+                } catch { }
+                $expected = Get-AccessPin
+                if ($entered -and ($entered -ceq $expected)) {
+                    $script:FailedPinAttempts = 0
+                    $script:LockoutUntilUtc = [DateTime]::MinValue
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $true }
+                } else {
+                    $script:FailedPinAttempts++
+                    Start-Sleep -Milliseconds 1000
+                    if ($script:FailedPinAttempts -ge 5) {
+                        $script:LockoutUntilUtc = [DateTime]::UtcNow.AddSeconds(30)
+                        $script:FailedPinAttempts = 0
+                        Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Too many wrong attempts. Locked for 30s.' } -StatusCode 429
+                    } else {
+                        Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Incorrect 4-digit PIN.' } -StatusCode 401
+                    }
+                }
+                continue
+            }
+
+            if ($UrlPath -eq '/api/health') {
+                if (-not (Test-ValidPin -Req $Req)) {
+                    Send-HttpJson -Stream $Stream -Object @{
+                        ok            = $true
+                        pinRequired   = $true
+                        authenticated = $false
+                        sourceName    = 'PC'
+                    }
+                    continue
+                }
+                $exists = Test-Path -LiteralPath $LogPath
+                $ticks = ''
+                $sig = ''
+                $size = 0
+                $lastWriteUtc = ''
+                if ($exists) {
+                    $fi = Get-Item -LiteralPath $LogPath
+                    $ticks = [string]$fi.LastWriteTimeUtc.Ticks
+                    $size = $fi.Length
+                    $lastWriteUtc = $fi.LastWriteTimeUtc.ToString('o')
+                }
+                $pushedStamp = ''
+                $pushedCount = 0
+                $lastPushedAt = ''
+                if (Test-Path -LiteralPath $PushedDumpsPath) {
+                    $pfi = Get-Item -LiteralPath $PushedDumpsPath
+                    $pushedStamp = "$($pfi.LastWriteTimeUtc.Ticks):$($pfi.Length)"
+                    $pList = Load-PushedDumps
+                    $pushedCount = $pList.Length
+                    if ($pushedCount -gt 0) { $lastPushedAt = $pList[$pushedCount - 1].pushedAtUtc }
+                }
+                $modsCount = 0
+                if (Test-Path -LiteralPath $ModsDir) {
+                    $modsCount = @(Get-ChildItem -LiteralPath $ModsDir -Filter '*.zip' -File -ErrorAction SilentlyContinue).Count
+                }
+                $sig = "$ticks`:$size`:$pushedStamp"
+                $currentLan = Get-LanUrls -PortNum $Port
+                $tsActive = ($TailscaleHttpsUrl -and (($currentLan | Where-Object { $_ -like 'http://100.*' } | Measure-Object).Count -gt 0))
+                $liveCfg = Load-LocalConfig
+                $tsOut = if ($liveCfg.tailscaleHttpsUrl) { $liveCfg.tailscaleHttpsUrl } else { $TailscaleHttpsUrl }
+                if (-not $tsActive -and $liveCfg.tailscaleHttpsUrl) {
+                    $tsActive = (($currentLan | Where-Object { $_ -like 'http://100.*' } | Measure-Object).Count -gt 0)
+                }
+                Send-HttpJson -Stream $Stream -Object @{
+                    ok                  = $true
+                    pinRequired         = $true
+                    authenticated       = $true
+                    sourceName          = 'PC'
+                    logPath             = 'log.html'
+                    exists              = $exists
+                    lastWriteTimeTicks  = $ticks
+                    fileSignature       = $sig
+                    lastWriteTimeUtc    = $lastWriteUtc
+                    size                = $size
+                    lanUrls             = @($currentLan)
+                    tailscaleHttpsUrl   = if ($tsActive) { $tsOut } else { '' }
+                    quickConnect        = @{
+                        pcWifiIp   = $liveCfg.pcWifiIp
+                        homeDeckIp = $liveCfg.homeDeckIp
+                        hotspotIp  = $liveCfg.hotspotIp
+                    }
+                    hasPushedDeckDump   = ($pushedCount -gt 0)
+                    lastPushedDeckAtUtc = $lastPushedAt
+                    modsCount           = $modsCount
+                }
+                continue
+            }
+
+            if ($UrlPath -eq '/api/push-dump') {
+                if ($Req.Method -ne 'POST') {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed')) -ContentType 'text/plain; charset=utf-8' -StatusCode 405
+                    continue
+                }
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                if ($Req.ContentLength -gt 262144 -or -not $Req.Body) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Payload empty or exceeds 256 KB limit' } -StatusCode 400
+                    continue
+                }
+                $payload = $Req.Body | ConvertFrom-Json
+                if (-not $payload -or -not $payload.rawText) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Missing rawText' } -StatusCode 400
+                    continue
+                }
+                $rawDump = [string]$payload.rawText
+                if ($rawDump.IndexOf('=== ROSTER_DUMP_START') -lt 0 -or $rawDump.IndexOf('=== ROSTER_DUMP_END ===') -lt 0) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Invalid roster dump format' } -StatusCode 400
+                    continue
+                }
+                $existing = New-Object System.Collections.ArrayList
+                foreach ($it in (Load-PushedDumps)) {
+                    [void]$existing.Add($it)
+                }
+                $newEntry = @{
+                    day           = if ($payload.day) { [int]$payload.day } else { 0 }
+                    reportedCount = if ($payload.reportedCount) { [int]$payload.reportedCount } else { 0 }
+                    timestamp     = if ($payload.timestamp) { [string]$payload.timestamp } else { '' }
+                    source        = if ($payload.source) { [string]$payload.source } else { 'Steam Deck' }
+                    pushedAtUtc   = if ($payload.pushedAtUtc) { [string]$payload.pushedAtUtc } else { [DateTime]::UtcNow.ToString('o') }
+                    rawText       = [string]$payload.rawText
+                }
+                # Deduplicate identical rawText if pushed repeatedly
+                if ($existing.Count -eq 0 -or $existing[$existing.Count - 1].rawText -ne $newEntry.rawText) {
+                    [void]$existing.Add($newEntry)
+                } else {
+                    $existing[$existing.Count - 1] = $newEntry
+                }
+                while ($existing.Count -gt 10) {
+                    $existing.RemoveAt(0)
+                }
+                $saveJson = @($existing.ToArray()) | ConvertTo-Json -Depth 10 -Compress
+                [System.IO.File]::WriteAllText($PushedDumpsPath, $saveJson, [System.Text.Encoding]::UTF8)
+                Write-Host "  [Relay] Received roster dump from $($newEntry.source) (Day $($newEntry.day), $($newEntry.reportedCount) bros)" -ForegroundColor Magenta
+                Send-HttpJson -Stream $Stream -Object @{ ok = $true; savedCount = $existing.Count }
+                continue
+            }
+
+            if ($UrlPath -eq '/api/log') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                $exists = Test-Path -LiteralPath $LogPath
+                $ticks = ''
+                $size = 0
+                $lastWriteUtc = ''
+                $pcWriteTime = [DateTime]::MinValue
+                if ($exists) {
+                    $fi = Get-Item -LiteralPath $LogPath
+                    $ticks = [string]$fi.LastWriteTimeUtc.Ticks
+                    $size = $fi.Length
+                    $lastWriteUtc = $fi.LastWriteTimeUtc.ToString('o')
+                    $pcWriteTime = $fi.LastWriteTimeUtc
+                }
+                $pushedStamp = ''
+                $pushedWriteTime = [DateTime]::MinValue
+                if (Test-Path -LiteralPath $PushedDumpsPath) {
+                    $pfi = Get-Item -LiteralPath $PushedDumpsPath
+                    $pushedStamp = "$($pfi.LastWriteTimeUtc.Ticks):$($pfi.Length)"
+                    $pushedWriteTime = $pfi.LastWriteTimeUtc
+                }
+                $sig = "$ticks`:$size`:$pushedStamp"
+                $since = if ($Req.Query.ContainsKey('since')) { $Req.Query['since'] } else { '' }
+                if ($since -and $since -eq $sig) {
+                    Send-HttpJson -Stream $Stream -Object @{
+                        ok                 = $true
+                        unchanged          = $true
+                        logPath            = 'log.html'
+                        lastWriteTimeTicks = $ticks
+                        fileSignature      = $sig
+                    }
+                    continue
+                }
+
+                $pcDumps = if ($exists) { Extract-RosterDumps -Html (Read-SharedText -Path $LogPath) } else { @() }
+                $isCached = $false
+                if ($pcDumps.Length -gt 0) {
+                    Save-LastPcDumps -Dumps $pcDumps
+                }
+                $deckDumps = Load-PushedDumps
+                if ($pcDumps.Length -eq 0 -and $deckDumps.Length -eq 0) {
+                    $cachedPc = Load-LastPcDumps
+                    if ($cachedPc.Length -gt 0) {
+                        $pcDumps = $cachedPc
+                        $isCached = $true
+                    }
+                }
+
+                if ($pcDumps.Length -eq 0 -and $deckDumps.Length -eq 0) {
+                    Send-HttpJson -Stream $Stream -Object @{
+                        ok      = $exists
+                        cached  = $false
+                        error   = if (-not $exists) { 'log.html not found' } else { '' }
+                        logPath = 'log.html'
+                        dumps   = @()
+                        activeSource = 'PC'
+                        fileSignature = $sig
+                    }
+                    continue
+                }
+
+                # Combine dumps so whichever source was updated most recently sits at the end (Latest)
+                $combined = New-Object System.Collections.ArrayList
+                $activeSource = 'PC'
+                if ($deckDumps.Length -gt 0 -and ($isCached -or $pushedWriteTime -gt $pcWriteTime)) {
+                    foreach ($d in $pcDumps) { [void]$combined.Add($d) }
+                    foreach ($d in $deckDumps) { [void]$combined.Add($d) }
+                    $activeSource = $deckDumps[$deckDumps.Length - 1].source
+                    $isCached = $false
+                } else {
+                    foreach ($d in $deckDumps) { [void]$combined.Add($d) }
+                    foreach ($d in $pcDumps) { [void]$combined.Add($d) }
+                    $activeSource = if ($isCached) { 'PC (Cached)' } else { 'PC' }
+                }
+
+                Send-HttpJson -Stream $Stream -Object @{
+                    ok                 = $true
+                    unchanged          = $false
+                    cached             = $isCached
+                    directMode         = $false
+                    sourceName         = 'PC'
+                    activeSource       = $activeSource
+                    logPath            = 'log.html'
+                    lastWriteTimeTicks = $ticks
+                    fileSignature      = $sig
+                    lastWriteTimeUtc   = $lastWriteUtc
+                    size               = $size
+                    dumpCount          = $combined.Count
+                    dumps              = @($combined.ToArray())
+                }
+                continue
+            }
+
+            if ($UrlPath -eq '/api/mods') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                if (-not (Test-Path -LiteralPath $ModsDir)) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Mods directory not found on PC'; count = 0; mods = @() } -StatusCode 404
+                    continue
+                }
+                $modFiles = @(Get-ChildItem -LiteralPath $ModsDir -Filter '*.zip' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+                $modList = New-Object System.Collections.ArrayList
+                foreach ($mf in $modFiles) {
+                    [void]$modList.Add(@{
+                        name         = $mf.Name
+                        size         = $mf.Length
+                        lastWriteUtc = $mf.LastWriteTimeUtc.ToString('o')
+                    })
+                }
+                Send-HttpJson -Stream $Stream -Object @{
+                    ok    = $true
+                    count = $modList.Count
+                    mods  = @($modList.ToArray())
+                }
+                continue
+            }
+
+            if ($UrlPath.StartsWith('/api/mods/')) {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                $reqFile = $UrlPath.Substring('/api/mods/'.Length)
+                # Strict validation: no path separators, must end with .zip
+                if (-not $reqFile -or $reqFile.Contains('/') -or $reqFile.Contains('\') -or $reqFile.Contains('..') -or -not $reqFile.ToLowerInvariant().EndsWith('.zip')) {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Forbidden')) -ContentType 'text/plain; charset=utf-8' -StatusCode 403
+                    continue
+                }
+                $modsRoot = [System.IO.Path]::GetFullPath($ModsDir)
+                $modFull = [System.IO.Path]::GetFullPath((Join-Path $modsRoot $reqFile))
+                if (-not $modFull.StartsWith($modsRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Forbidden')) -ContentType 'text/plain; charset=utf-8' -StatusCode 403
+                    continue
+                }
+                if (-not (Test-Path -LiteralPath $modFull -PathType Leaf)) {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Not Found')) -ContentType 'text/plain; charset=utf-8' -StatusCode 404
+                    continue
+                }
+                $zipBytes = [System.IO.File]::ReadAllBytes($modFull)
+                Send-HttpBytes -Stream $Stream -Bytes $zipBytes -ContentType 'application/zip'
+                continue
+            }
+
+            if ($UrlPath -eq '/deck-update.sh') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                $tmplPath = Join-Path $RootDir 'steamdeck\deck-update.sh'
+                if (-not (Test-Path -LiteralPath $tmplPath)) {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('echo Deck updater script missing')) -ContentType 'text/plain; charset=utf-8' -StatusCode 404
+                    continue
+                }
+                $currentLan = Get-LanUrls -PortNum $Port
+                $wifiUrl = if ($currentLan.Length -gt 0) { $currentLan[0].TrimEnd('/') } else { "http://127.0.0.1:$Port" }
+                $tsUrl = $TailscaleHttpsUrl.TrimEnd('/')
+                $pinVal = Get-AccessPin
+                $script = Read-SharedText -Path $tmplPath
+                $script = $script.Replace('__PC_WIFI_URL__', $wifiUrl).Replace('__PC_TAILSCALE_URL__', $tsUrl).Replace('__BB_PIN__', $pinVal).Replace("`r`n", "`n")
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes($script)) -ContentType 'text/plain; charset=utf-8'
+                continue
+            }
+
+            if ($UrlPath -eq '/deck-sync-mods.sh') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                $tmplPath = Join-Path $RootDir 'steamdeck\deck-sync-mods.sh'
+                if (-not (Test-Path -LiteralPath $tmplPath)) {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('echo Mod sync script missing')) -ContentType 'text/plain; charset=utf-8' -StatusCode 404
+                    continue
+                }
+                $currentLan = Get-LanUrls -PortNum $Port
+                $wifiUrl = if ($currentLan.Length -gt 0) { $currentLan[0].TrimEnd('/') } else { "http://127.0.0.1:$Port" }
+                $tsUrl = $TailscaleHttpsUrl.TrimEnd('/')
+                $pinVal = Get-AccessPin
+                $script = Read-SharedText -Path $tmplPath
+                $script = $script.Replace('__PC_WIFI_URL__', $wifiUrl).Replace('__PC_TAILSCALE_URL__', $tsUrl).Replace('__BB_PIN__', $pinVal).Replace("`r`n", "`n")
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes($script)) -ContentType 'text/plain; charset=utf-8'
+                continue
+            }
+
+            if ($UrlPath -eq '/deck-install.sh') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                $tmplPath = Join-Path $RootDir 'steamdeck\deck-install.sh'
+                if (-not (Test-Path -LiteralPath $tmplPath)) {
+                    Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('echo Installer template missing')) -ContentType 'text/plain; charset=utf-8' -StatusCode 404
+                    continue
+                }
+                $currentLan = Get-LanUrls -PortNum $Port
+                $wifiUrl = if ($currentLan.Length -gt 0) { $currentLan[0].TrimEnd('/') } else { "http://127.0.0.1:$Port" }
+                $tsUrl = $TailscaleHttpsUrl.TrimEnd('/')
+                $pinVal = Get-AccessPin
+                $script = Read-SharedText -Path $tmplPath
+                $script = $script.Replace('__PC_WIFI_URL__', $wifiUrl).Replace('__PC_TAILSCALE_URL__', $tsUrl).Replace('__BB_PIN__', $pinVal).Replace("`r`n", "`n")
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes($script)) -ContentType 'text/plain; charset=utf-8'
+                continue
+            }
+
+            if ($UrlPath -eq '/api/state') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                if ($Req.Method -eq 'GET') {
+                    if (Test-Path -LiteralPath $StatePath) {
+                        $raw = Read-SharedText -Path $StatePath
+                        $bytes = [System.Text.Encoding]::UTF8.GetBytes($raw)
+                        Send-HttpBytes -Stream $Stream -Bytes $bytes -ContentType 'application/json; charset=utf-8'
+                    } else {
+                        Send-HttpJson -Stream $Stream -Object @{ lockedBuilds = @{}; notes = @{}; manualBros = @() }
+                    }
+                    continue
+                }
+                if ($Req.Method -eq 'POST') {
+                    if ($Req.ContentLength -gt 262144 -or -not $Req.Body) {
+                        Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'State payload empty or exceeds 256 KB limit' } -StatusCode 400
+                        continue
+                    }
+                    $body = $Req.Body
+                    $null = $body | ConvertFrom-Json
+                    [System.IO.File]::WriteAllText($StatePath, $body, [System.Text.Encoding]::UTF8)
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $true }
+                    continue
+                }
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed')) -ContentType 'text/plain; charset=utf-8' -StatusCode 405
+                continue
+            }
+
+            # Static file serving (strict allowlist + path-traversal safe)
+            $RelPath = if ($UrlPath -eq '/' -or $UrlPath -eq '') { 'index.html' } else { $UrlPath.TrimStart('/') }
+            $RelPath = $RelPath -replace '/', '\'
+            $RelLower = $RelPath.ToLowerInvariant()
+            $ExactAllow = @('index.html', 'styles.css', 'manifest.webmanifest', 'sw.js', 'steamdeck\deck_server.py')
+            $AllowedJs = $RelLower.StartsWith('js\') -and $RelLower.EndsWith('.js')
+            $AllowedIcon = $RelLower.StartsWith('icons\') -and ($RelLower.EndsWith('.svg') -or $RelLower.EndsWith('.png') -or $RelLower.EndsWith('.ico'))
+            if (-not ($ExactAllow -contains $RelLower -or $AllowedJs -or $AllowedIcon)) {
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Forbidden')) -ContentType 'text/plain; charset=utf-8' -StatusCode 403
+                continue
+            }
+
+            $FullPath = [System.IO.Path]::GetFullPath((Join-Path $RootDir $RelPath))
+
+            if (-not $FullPath.StartsWith($RootDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Forbidden')) -ContentType 'text/plain; charset=utf-8' -StatusCode 403
+                continue
+            }
+
+            if (-not (Test-Path -LiteralPath $FullPath -PathType Leaf)) {
+                Send-HttpBytes -Stream $Stream -Bytes ([System.Text.Encoding]::UTF8.GetBytes('Not Found')) -ContentType 'text/plain; charset=utf-8' -StatusCode 404
+                continue
+            }
+
+            $ext = [System.IO.Path]::GetExtension($FullPath).ToLowerInvariant()
+            $ctype = if ($MimeTypes.ContainsKey($ext)) { $MimeTypes[$ext] } else { 'application/octet-stream' }
+            $fileBytes = [System.IO.File]::ReadAllBytes($FullPath)
+            Send-HttpBytes -Stream $Stream -Bytes $fileBytes -ContentType $ctype
+        } catch {
+            try {
+                if ($Stream) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = $_.Exception.Message } -StatusCode 500
+                }
+            } catch { }
+        } finally {
+            try { $Client.Close() } catch { }
+            try { $Client.Dispose() } catch { }
+        }
+    }
+} finally {
+    $Listener.Stop()
+}

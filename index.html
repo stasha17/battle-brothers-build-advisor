@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="BB Advisor" />
+  <meta name="theme-color" content="#15120f" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <title>Battle Brothers — Bro Build Advisor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header / Live Sync Toolbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div id="brandCrest" class="brand-crest" aria-hidden="true">⚔</div>
+        <div class="brand-text">
+          <h1>Battle Brothers Build Advisor</h1>
+          <div id="brandSub" class="brand-sub">YouTube Meta · Build Masters · r/BattleBrothers</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div id="syncBadge" class="sync-badge sync-offline" title="Connection status to local log.html server">
+          <span class="dot"></span>
+          <span id="syncText">Connecting…</span>
+        </div>
+
+        <button id="btnInstallApp" class="btn btn-amber hidden" title="Install as a native fullscreen Android / Desktop app">
+          ⬇ Install App
+        </button>
+
+        <button id="btnConnect" class="btn btn-ghost" title="Open Android App, Tablet/Phone &amp; Steam Deck setup">
+          📱 <span id="tabletUrlText">Connect</span>
+        </button>
+
+        <select id="dumpSelector" class="control-select" title="Select which ROSTER_DUMP block to view">
+          <option value="">No dump loaded</option>
+        </select>
+
+        <button id="btnSync" class="btn btn-amber" title="Fetch latest roster dump from log.html">
+          ↻ Sync Latest
+        </button>
+
+        <label class="toggle-chip" title="Automatically poll log.html every 5 seconds">
+          <input type="checkbox" id="chkAutoSync" checked />
+          <span>Auto (5s)</span>
+        </label>
+
+        <button id="btnPaste" class="btn" title="Paste a ROSTER_DUMP block or load log.html file">
+          📋 Paste / Load log.html
+        </button>
+
+        <button id="btnAddManual" class="btn" title="Evaluate a recruit or tryout manually">
+          + Tryout / Recruit
+        </button>
+
+        <button id="btnGuide" class="btn btn-ghost" title="Trait Icons & Build Archetypes Reference">
+          📖 Guide
+        </button>
+      </div>
+    </header>
+
+    <!-- Offline / Flight Mode Steam Deck Quick-Connect Banner -->
+    <div id="offlineDeckBanner" class="offline-banner hidden" role="region" aria-label="Offline Steam Deck connection">
+      <div class="offline-banner-text">
+        <strong>✈ Offline / PC Unreachable — Steam Deck Mode</strong>
+        <span>Showing your cached roster. Connect directly to your Steam Deck for live <code>F5</code> updates:</span>
+      </div>
+      <div class="offline-banner-actions">
+        <div class="hotspot-group">
+          <input id="offlineHotspotIp" type="text" placeholder="Steam Deck IP (e.g. 192.168.x.x)" aria-label="Steam Deck hotspot IP" />
+          <button id="btnOpenHotspotDeck" class="btn btn-sm btn-amber">Open Hotspot Deck</button>
+        </div>
+        <button id="btnOpenPcWifi" class="btn btn-sm hidden">PC Wi-Fi</button>
+        <button id="btnOpenHomeDeck" class="btn btn-sm hidden">Home Deck</button>
+        <button id="btnOpenMdnsDeck" class="btn btn-sm btn-ghost">steamdeck.local</button>
+        <button id="btnRetryPc" class="btn btn-sm btn-ghost">↻ Retry PC</button>
+      </div>
+    </div>
+
+    <!-- Composition Summary + Filter Strip -->
+    <section class="summary-strip" id="summaryStrip">
+      <div class="comp-counts" id="compCounts"></div>
+      <div class="filter-bar">
+        <div class="filter-pills" id="filterPills">
+          <button class="pill active" data-filter="all">All</button>
+          <button class="pill pill-keeper" data-filter="keepers">Keepers (S/A)</button>
+          <button class="pill pill-atk" data-filter="Attack">Attack</button>
+          <button class="pill pill-def" data-filter="Defense">Defense</button>
+          <button class="pill pill-pp" data-filter="perkpts">Has Perk Pts</button>
+          <button class="pill pill-lock" data-filter="locked">Locked Plans</button>
+          <button class="pill pill-manual" data-filter="manual">Tryouts</button>
+        </div>
+        <div class="filter-right">
+          <select id="packSelect" class="control-select control-select-sm mode-select" title="Switch Build Mode: Meta Compilations, YouTube Build Masters, or Reddit Community">
+            <optgroup label="🏆 Meta Compilations">
+              <option value="youtube_meta">YouTube Meta (All Creators) (17)</option>
+              <option value="reddit_meta">Reddit Meta (r/BattleBrothers) (13)</option>
+              <option value="all_builds">All Builds Combined (21)</option>
+            </optgroup>
+            <optgroup label="📺 YouTube Build Masters">
+              <option value="ddm">Daddy Dont Miss (8)</option>
+              <option value="klevinduck">Klevinduck (9)</option>
+              <option value="feedingfriendly">FeedingFriendly (12)</option>
+              <option value="carveahole">CarveaHole (9)</option>
+              <option value="filthyrobot">FilthyRobot (8)</option>
+              <option value="deducter">Deducter (10)</option>
+              <option value="slurgi">Slurgi (9)</option>
+            </optgroup>
+            <optgroup label="💬 Reddit Community">
+              <option value="reddit_top">r/BattleBrothers Top Builds (10)</option>
+              <option value="sins">SomeWeirdSins (Sins' Sheet) (10)</option>
+              <option value="reddit_cult">r/BattleBrothers Cult Classics (8)</option>
+            </optgroup>
+          </select>
+          <label class="toggle-chip" title="Factor in perks the bro already picked in-game">
+            <input type="checkbox" id="chkRespectPerks" checked />
+            <span>Respect Picked Perks</span>
+          </label>
+          <select id="sortSelect" class="control-select control-select-sm" title="Sort roster">
+            <option value="order">Sort: Roster Order</option>
+            <option value="tier_desc">Sort: Potential Tier (S → D)</option>
+            <option value="level_desc">Sort: Level (High → Low)</option>
+            <option value="matk_desc">Sort: Proj MAtk</option>
+            <option value="mdef_desc">Sort: Proj MDef</option>
+            <option value="ratk_desc">Sort: Proj RAtk</option>
+            <option value="init_desc">Sort: Proj Init</option>
+            <option value="score_desc">Sort: Build Fit Score</option>
+            <option value="name_asc">Sort: Name (A → Z)</option>
+          </select>
+          <input id="searchInput" class="search-input" type="search" placeholder="Search bro, trait, build…" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Active Mode Creator Credit & Heraldic Emblem Bar -->
+    <section id="modeCreditBar" class="mode-credit-bar" aria-label="Active Build Master Credits"></section>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left Roster Sidebar -->
+      <aside class="roster-pane">
+        <div class="roster-pane-header">
+          <span id="rosterCountLabel">0 Brothers</span>
+          <span id="dumpMetaLabel" class="muted"></span>
+        </div>
+        <div id="rosterList" class="roster-list">
+          <div class="empty-state">
+            <p>No roster loaded yet.</p>
+            <p class="muted">Run <code>Battle Brothers AI Launcher.bat</code> for live sync (requires <a href="https://www.nexusmods.com/battlebrothers/mods/1382" target="_blank" rel="noopener" style="color:var(--amber-bright);">Roster Log Exporter</a> on Nexus Mods), or click <strong>Paste / Load log.html</strong> or <strong>+ Tryout / Recruit</strong>.</p>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Evaluation Detail Pane -->
+      <section class="detail-pane" id="detailPane">
+        <div class="empty-detail">
+          <div class="empty-crest">🛡️</div>
+          <h2>Select a Brother to Evaluate</h2>
+          <p>Every recruit is evaluated strictly with Daddy Dont Miss's 4-part framework:</p>
+          <ol>
+            <li><strong>Primary Role</strong> — Attack vs Defense</li>
+            <li><strong>Level 11 Stat Projection</strong> — Before Gifted, factoring traits &amp; stars</li>
+            <li><strong>Recommended Build Archetype</strong> — #1 Best Build + #2 Alternative</li>
+            <li><strong>Perk Progression &amp; Stat Leveling</strong> — Exact order &amp; per-turn rolls</li>
+          </ol>
+          <p class="muted" style="margin-top:16px; font-size:11.5px;">
+            Unofficial fan-made companion tool · Not affiliated with Overhype Studios · Live <code>F5</code> sync powered by <a href="https://www.nexusmods.com/battlebrothers/mods/1382" target="_blank" rel="noopener" style="color:var(--amber-bright);">Roster Log Exporter (Nexus Mods)</a>
+          </p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 4-Digit PIN Lock Overlay -->
+  <div id="pinLockOverlay" class="pin-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+    <form id="pinForm" class="pin-card" autocomplete="off">
+      <div class="pin-crest" aria-hidden="true">⚔</div>
+      <h2 id="pinTitle">Battle Brothers Build Advisor</h2>
+      <p class="pin-subtitle">Enter your 4-digit PIN to unlock.<br/>It will be remembered automatically on this device.</p>
+      <input
+        id="pinInput"
+        class="pin-input"
+        type="password"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        maxlength="4"
+        placeholder="••••"
+        aria-label="4-digit PIN"
+        required
+      />
+      <div id="pinError" class="pin-error" role="alert"></div>
+      <button id="btnUnlockPin" type="submit" class="btn btn-amber pin-submit">Unlock Advisor</button>
+      <div class="pin-hint">Find or change your PIN on your PC in <code>data\pin.json</code></div>
+    </form>
+  </div>
+
+  <!-- Modal: Paste / Upload log.html -->
+  <div id="modalPaste" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Paste or Load <code>log.html</code></h2>
+        <button class="modal-close" data-close="modalPaste">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="dropZone" class="drop-zone">
+          <div class="drop-icon">📄</div>
+          <div>Drag &amp; drop your <code>log.html</code> file here, or</div>
+          <label class="btn btn-amber" style="margin-top:8px; display:inline-flex; cursor:pointer;">
+            Choose log.html File
+            <input type="file" id="fileInput" accept=".html,.htm,.txt,.log" hidden />
+          </label>
+        </div>
+        <div class="form-group" style="margin-top:14px;">
+          <label for="pasteTextarea">Or paste the full <code>log.html</code> or a <code>=== ROSTER_DUMP_START ===</code> block:</label>
+          <textarea id="pasteTextarea" rows="8" placeholder="=== ROSTER_DUMP_START (Day 27, Bros: 15) ===&#10;Name | Lvl | PerkPts | ..."></textarea>
+          <div class="muted" style="font-size:11.5px; margin-top:6px;">
+            Need <code>ROSTER_DUMP</code> blocks in your <code>log.html</code>? Install <a href="https://www.nexusmods.com/battlebrothers/mods/1382" target="_blank" rel="noopener" style="color:var(--amber-bright);">Roster Log Exporter (`mod_roster_dump`) on Nexus Mods</a>.
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="modalPaste">Cancel</button>
+        <button id="btnParsePaste" class="btn btn-amber">Load Roster</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Manual Recruit / Tryout -->
+  <div id="modalManual" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>Evaluate Recruit / Tryout</h2>
+        <button class="modal-close" data-close="modalManual">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="mName">Name</label>
+            <input id="mName" type="text" placeholder="e.g. Hedge Knight Tryout" />
+          </div>
+          <div class="form-group">
+            <label for="mBg">Background</label>
+            <input id="mBg" type="text" placeholder="e.g. Farmhand, Hunter" />
+          </div>
+          <div class="form-group">
+            <label for="mLevel">Current Level</label>
+            <input id="mLevel" type="number" min="1" max="11" value="1" />
+          </div>
+        </div>
+
+        <label class="toggle-chip" style="margin:8px 0 12px; display:inline-flex;">
+          <input type="checkbox" id="mIncludesTraits" checked />
+          <span>Entered stats already include trait bonuses (as shown in game screen)</span>
+        </label>
+
+        <div id="manualStatsGrid" class="manual-stats-grid"></div>
+
+        <div class="form-group" style="margin-top:14px;">
+          <label for="mTraitFilter">Traits (click to toggle — verify icons with Part 3 guide)</label>
+          <input id="mTraitFilter" type="search" class="search-input" placeholder="Filter traits (e.g. paranoid, strong, tiny, sure)…" style="width:100%; margin-bottom:8px;" />
+          <div id="manualTraitPicker" class="trait-picker"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="modalManual">Cancel</button>
+        <button id="btnSubmitManual" class="btn btn-amber">Evaluate Recruit</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Connect Devices / Android App / Steam Deck -->
+  <div id="modalConnect" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>📱 Connect Devices · Android App &amp; Steam Deck</h2>
+        <button class="modal-close" data-close="modalConnect">✕</button>
+      </div>
+      <div class="modal-body" id="connectModalBody">
+        <div class="guide-build-card">
+          <h3>1. Install as an Android App (Phone &amp; Tablet)</h3>
+          <p class="muted" style="margin:4px 0 8px; font-size:12px;">Open your HTTPS link (e.g. Tailscale Funnel via <code>enable-android-https.bat</code>) in Chrome or Samsung Internet, then tap <strong>Install App</strong> (or Menu → <strong>Add to Home screen</strong>) for a fullscreen offline-capable app.</p>
+          <div id="connectUrlsBox" class="connect-url-list"></div>
+          <div style="margin-top:8px;">
+            <button id="btnInstallAppModal" class="btn btn-amber hidden">⬇ Install App Now</button>
+          </div>
+        </div>
+
+        <div class="guide-build-card">
+          <h3>2. Steam Deck + Phone Mode (Zero Extra Apps)</h3>
+          <p class="muted" style="margin:4px 0 8px; font-size:12px;">Run this <strong>one line</strong> in Steam Deck Desktop Mode → Konsole (while PC is on). It installs the tiny companion server directly from your PC:</p>
+          <div class="copy-row">
+            <code id="deckInstallCmd" class="copy-code">curl -s "http://&lt;YOUR-PC-IP&gt;:8766/deck-install.sh?pin=&lt;YOUR-PIN&gt;" | bash</code>
+            <button class="btn btn-sm btn-amber" data-copy-target="deckInstallCmd">Copy</button>
+          </div>
+          <p class="muted" style="margin:8px 0 4px; font-size:12px;">Fast <strong>2-second update</strong> (app + server only, skips re-downloading mods):</p>
+          <div class="copy-row">
+            <code id="deckUpdateCmd" class="copy-code">curl -s "http://&lt;YOUR-PC-IP&gt;:8766/deck-update.sh?pin=&lt;YOUR-PIN&gt;" | bash</code>
+            <button class="btn btn-sm" data-copy-target="deckUpdateCmd">Copy</button>
+          </div>
+          <p class="muted" style="margin:10px 0 4px; font-size:12px;">Then paste this into Steam Deck → Battle Brothers → <strong>Properties → Launch Options</strong>:</p>
+          <div class="copy-row">
+            <code id="deckLaunchOpt" class="copy-code">/home/deck/bb-bro-builder/launch-bb.sh %command%</code>
+            <button class="btn btn-sm" data-copy-target="deckLaunchOpt">Copy</button>
+          </div>
+          <p class="muted" style="margin:8px 0 0; font-size:11.5px;">• Requires <a href="https://www.nexusmods.com/battlebrothers/mods/1382" target="_blank" rel="noopener" style="color:var(--amber-bright);">Roster Log Exporter on Nexus Mods</a> for live <code>F5</code> dumps.<br/>• While PC is ON, keep your mobile app on <strong>Auto (PC + Relayed Deck)</strong>.<br/>• While PC is OFF, open <code>http://&lt;your-deck-ip&gt;:8766/</code> directly in Chrome on your phone (plain HTTP avoids Mixed Content blocking).</p>
+        </div>
+
+        <div class="guide-build-card">
+          <h3>3. Multi-Source Switcher (Optional Direct Steam Deck URL)</h3>
+          <p class="muted" style="margin:4px 0 8px; font-size:12px;">By default the app talks to whichever server opened it. You can also save your Steam Deck's Wi-Fi URL here to switch between PC and Steam Deck with 1 tap:</p>
+          <div class="connect-source-row">
+            <select id="sourceModeSelect" class="control-select">
+              <option value="auto">Active Source: Auto (PC + Relayed Deck)</option>
+              <option value="deck">Active Source: Direct Steam Deck URL</option>
+            </select>
+            <input id="deckUrlInput" type="text" placeholder="e.g. http://192.168.x.x:8766" style="flex:1; min-width:180px;" />
+            <button id="btnSaveDeckUrl" class="btn btn-sm btn-amber">Save</button>
+          </div>
+        </div>
+
+        <div class="guide-build-card" style="margin-bottom:0;">
+          <h3>4. PC Auto-Launch &amp; Security PIN</h3>
+          <p class="muted" style="margin:4px 0 8px; font-size:12px;">Use <code>Battle Brothers AI Launcher.bat</code> to start the game + advisor together, OR rely on the background Windows Startup watcher (<code>bb-autowatcher.ps1</code>). Your 4-digit PIN is stored in <code>data\pin.json</code> on your PC.</p>
+          <button id="btnLockDevice" class="btn btn-sm btn-danger">🔒 Lock This Device (Re-enter PIN)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Reference Guide (Build Masters, Part 3 Traits & All 21 Builds) -->
+  <div id="modalGuide" class="modal-backdrop hidden">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <h2>Battle Brothers Reference &amp; Build Masters</h2>
+        <button class="modal-close" data-close="modalGuide">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="guide-tabs">
+          <button class="pill" data-guide-tab="masters">🏆 Build Masters &amp; Credits</button>
+          <button class="pill active" data-guide-tab="traits">Part 3: Trait Icons &amp; Effects</button>
+          <button class="pill" data-guide-tab="builds">All Build Archetypes (21)</button>
+          <button class="pill" data-guide-tab="math">Projection Math &amp; Potential Tiers</button>
+        </div>
+        <div id="guideContent" class="guide-content"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Classic global scripts (works on both http:// and file://) -->
+  <script src="js/data.js"></script>
+  <script src="js/crests.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

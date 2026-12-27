@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""
+Battle Brothers Build Advisor — Steam Deck Companion Server (Zero Dependencies)
+- Pure Python 3 standard library (works out of the box on SteamOS).
+- Auto-detects Proton Battle Brothers log.html (internal SSD or SD card).
+- Serves the exact same web app + API on 0.0.0.0:8766 for direct Phone access (works 100% offline!).
+- Live-pushes every new ROSTER_DUMP (F5 quicksave) to your PC relay when reachable.
+- Optional --watch-game exits cleanly ~20s after Battle Brothers closes (saves battery).
+"""
+import argparse
+import glob
+import json
+import mimetypes
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(ROOT_DIR, "data")
+STATE_PATH = os.path.join(DATA_DIR, "state.json")
+CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+LAST_DUMP_PATH = os.path.join(DATA_DIR, "last-dump.json")
+
+DUMP_PATTERN = re.compile(
+    r"=== ROSTER_DUMP_START\s*\(Day\s*(\d+),\s*Bros:\s*(\d+)\)\s*===([\s\S]*?)=== ROSTER_DUMP_END ===",
+    re.IGNORECASE,
+)
+TIME_PATTERN = re.compile(r'<div class="time">([^<]+)</div>', re.IGNORECASE)
+
+MIME_MAP = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+
+def find_log_path(explicit_path=None):
+    if explicit_path and os.path.isfile(explicit_path):
+        return explicit_path
+    home = os.path.expanduser("~")
+    candidates = [
+        os.path.join(
+            home,
+            ".local/share/Steam/steamapps/compatdata/365360/pfx/drive_c/users/steamuser/Documents/Battle Brothers/log.html",
+        ),
+        os.path.join(
+            home,
+            ".steam/steam/steamapps/compatdata/365360/pfx/drive_c/users/steamuser/Documents/Battle Brothers/log.html",
+        ),
+    ]
+    # Also scan mounted SD cards / external drives on SteamOS
+    candidates.extend(
+        glob.glob(
+            "/run/media/*/*/steamapps/compatdata/365360/pfx/drive_c/users/steamuser/Documents/Battle Brothers/log.html"
+        )
+    )
+    candidates.extend(
+        glob.glob(
+            "/run/media/*/steamapps/compatdata/365360/pfx/drive_c/users/steamuser/Documents/Battle Brothers/log.html"
+        )
+    )
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return candidates[0]
+
+
+def get_lan_urls(port):
+    urls = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith("127."):
+            urls.append(f"http://{ip}:{port}/")
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            u = f"http://{ip}:{port}/"
+            if not ip.startswith("127.") and u not in urls:
+                urls.append(u)
+    except Exception:
+        pass
+    return urls
+
+
+def extract_dumps(html):
+    dumps = []
+    for m in DUMP_PATTERN.finditer(html):
+        start = max(0, m.start() - 220)
+        before = html[start : m.start()]
+        tmatches = TIME_PATTERN.findall(before)
+        ts = tmatches[-1].strip() if tmatches else ""
+        dumps.append(
+            {
+                "day": int(m.group(1)),
+                "reportedCount": int(m.group(2)),
+                "timestamp": ts,
+                "source": "Steam Deck",
+                "rawText": m.group(0),
+            }
+        )
+    return dumps
+
+
+def load_config():
+    if os.path.isfile(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"pcRelayUrls": []}
+
+
+def save_last_dumps(dumps):
+    if not dumps:
+        return
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        payload = {
+            "savedAtUtc": datetime.now(timezone.utc).isoformat(),
+            "dumps": dumps[-10:],
+        }
+        tmp = LAST_DUMP_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp, LAST_DUMP_PATH)
+    except Exception:
+        pass
+
+
+def load_last_dumps():
+    if not os.path.isfile(LAST_DUMP_PATH):
+        return ("", [])
+    try:
+        with open(LAST_DUMP_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return (str(data.get("savedAtUtc", "")), list(data.get("dumps", [])))
+    except Exception:
+        return ("", [])
+
+
+def file_signature(path):
+    if not path or not os.path.isfile(path):
+        return ("", "", 0, "")
+    st = os.stat(path)
+    ticks = str(int(st.st_mtime * 10_000_000))
+    size = st.st_size
+    sig = f"{ticks}:{size}"
+    iso = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+    return (sig, ticks, size, iso)
+
+
+def make_handler(log_path_ref, port, relay_state):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return  # quiet logging
+
+        def send_bytes(self, data, content_type, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-BB-Pin")
+            self.end_headers()
+            if data:
+                self.wfile.write(data)
+
+        def send_json(self, obj, status=200):
+            raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+            self.send_bytes(raw, "application/json; charset=utf-8", status)
+
+        def do_OPTIONS(self):
+            self.send_bytes(b"", "text/plain", 204)
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = urllib.parse.unquote(parsed.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            log_path = find_log_path(log_path_ref["path"])
+
+            if path == "/api/health":
+                sig, ticks, size, iso = file_signature(log_path)
+                dump_count = 0
+                if os.path.isfile(log_path):
+                    try:
+                        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                            dump_count = len(extract_dumps(f.read()))
+                    except Exception:
+                        pass
+                self.send_json(
+                    {
+                        "ok": True,
+                        "pinRequired": False,
+                        "authenticated": True,
+                        "directMode": True,
+                        "sourceName": "Steam Deck",
+                        "logPath": log_path,
+                        "exists": os.path.isfile(log_path),
+                        "dumpCount": dump_count,
+                        "lastRelayStatus": relay_state.get("status", "idle"),
+                        "lastRelayTime": relay_state.get("time", ""),
+                        "lastRelayError": relay_state.get("error", ""),
+                        "lastWriteTimeTicks": ticks,
+                        "fileSignature": sig,
+                        "lastWriteTimeUtc": iso,
+                        "size": size,
+                        "lanUrls": get_lan_urls(port),
+                        "tailscaleHttpsUrl": "",
+                        "hasPushedDeckDump": False,
+                    }
+                )
+                return
+
+            if path == "/api/log":
+                dumps = []
+                sig = ""
+                ticks = ""
+                size = 0
+                iso = ""
+                if os.path.isfile(log_path):
+                    sig, ticks, size, iso = file_signature(log_path)
+                    since = query.get("since", [""])[0]
+                    if since and since == sig:
+                        self.send_json(
+                            {
+                                "ok": True,
+                                "unchanged": True,
+                                "directMode": True,
+                                "cached": False,
+                                "logPath": log_path,
+                                "lastWriteTimeTicks": ticks,
+                                "fileSignature": sig,
+                            }
+                        )
+                        return
+                    try:
+                        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                            html = f.read()
+                        dumps = extract_dumps(html)
+                    except Exception as exc:
+                        self.send_json({"ok": False, "error": str(exc)}, status=500)
+                        return
+
+                if dumps:
+                    save_last_dumps(dumps)
+                    self.send_json(
+                        {
+                            "ok": True,
+                            "unchanged": False,
+                            "directMode": True,
+                            "cached": False,
+                            "sourceName": "Steam Deck",
+                            "activeSource": "Steam Deck (Direct)",
+                            "logPath": log_path,
+                            "lastWriteTimeTicks": ticks,
+                            "fileSignature": sig,
+                            "lastWriteTimeUtc": iso,
+                            "size": size,
+                            "dumpCount": len(dumps),
+                            "dumps": dumps,
+                        }
+                    )
+                    return
+
+                # Fallback to last cached roster so the screen is NEVER blank before the first F5!
+                saved_at, cached_dumps = load_last_dumps()
+                if cached_dumps:
+                    cached_sig = f"cached:{saved_at}"
+                    since = query.get("since", [""])[0]
+                    if since and since == cached_sig:
+                        self.send_json(
+                            {
+                                "ok": True,
+                                "unchanged": True,
+                                "directMode": True,
+                                "cached": True,
+                                "logPath": log_path,
+                                "fileSignature": cached_sig,
+                            }
+                        )
+                        return
+                    self.send_json(
+                        {
+                            "ok": True,
+                            "unchanged": False,
+                            "directMode": True,
+                            "cached": True,
+                            "sourceName": "Steam Deck",
+                            "activeSource": "Steam Deck (Cached)",
+                            "logPath": log_path,
+                            "lastWriteTimeTicks": ticks,
+                            "fileSignature": cached_sig,
+                            "lastWriteTimeUtc": saved_at,
+                            "size": size,
+                            "dumpCount": len(cached_dumps),
+                            "dumps": cached_dumps,
+                        }
+                    )
+                    return
+
+                self.send_json(
+                    {
+                        "ok": False,
+                        "error": "No roster dump yet — press F5 in Battle Brothers",
+                        "directMode": True,
+                        "cached": False,
+                        "logPath": log_path,
+                        "sourceName": "Steam Deck",
+                        "activeSource": "Steam Deck",
+                        "dumps": [],
+                    }
+                )
+                return
+
+            if path == "/api/state":
+                if os.path.isfile(STATE_PATH):
+                    with open(STATE_PATH, "rb") as f:
+                        self.send_bytes(f.read(), "application/json; charset=utf-8")
+                else:
+                    self.send_json({"lockedBuilds": {}, "notes": {}, "manualBros": []})
+                return
+
+            # Static files
+            rel = "index.html" if path in ("/", "") else path.lstrip("/")
+            full = os.path.realpath(os.path.join(ROOT_DIR, rel))
+            if not full.startswith(os.path.realpath(ROOT_DIR)):
+                self.send_bytes(b"Forbidden", "text/plain; charset=utf-8", 403)
+                return
+            if not os.path.isfile(full):
+                self.send_bytes(b"Not Found", "text/plain; charset=utf-8", 404)
+                return
+            ext = os.path.splitext(full)[1].lower()
+            ctype = MIME_MAP.get(ext) or mimetypes.guess_type(full)[0] or "application/octet-stream"
+            with open(full, "rb") as f:
+                self.send_bytes(f.read(), ctype)
+
+        def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = urllib.parse.unquote(parsed.path)
+            if path == "/api/state":
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                body = self.rfile.read(min(length, 10_485_760))
+                try:
+                    json.loads(body.decode("utf-8"))
+                except Exception as exc:
+                    self.send_json({"ok": False, "error": str(exc)}, status=400)
+                    return
+                os.makedirs(DATA_DIR, exist_ok=True)
+                with open(STATE_PATH, "wb") as f:
+                    f.write(body)
+                self.send_json({"ok": True})
+                return
+            self.send_bytes(b"Not Found", "text/plain; charset=utf-8", 404)
+
+    return Handler
+
+
+def relay_watcher_loop(log_path_ref, relay_urls, pin, relay_state, stop_event):
+    last_pushed_raw = ""
+    last_sig = ""
+    while not stop_event.is_set():
+        try:
+            log_path = find_log_path(log_path_ref["path"])
+            if os.path.isfile(log_path):
+                sig, _, _, _ = file_signature(log_path)
+                if sig != last_sig or (not last_pushed_raw):
+                    last_sig = sig
+                    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                        html = f.read()
+                    dumps = extract_dumps(html)
+                    if not dumps:
+                        relay_state["status"] = "waiting_for_f5 (showing cached roster if available)"
+                        relay_state["time"] = datetime.now(timezone.utc).isoformat()
+                    else:
+                        save_last_dumps(dumps)
+                        latest = dumps[-1]
+                        if latest["rawText"] != last_pushed_raw:
+                            payload = json.dumps(
+                                {
+                                    "source": "Steam Deck",
+                                    "day": latest["day"],
+                                    "reportedCount": latest["reportedCount"],
+                                    "timestamp": latest["timestamp"],
+                                    "pushedAtUtc": datetime.now(timezone.utc).isoformat(),
+                                    "rawText": latest["rawText"],
+                                }
+                            ).encode("utf-8")
+                            headers = {"Content-Type": "application/json"}
+                            if pin:
+                                headers["X-BB-Pin"] = pin
+                            pushed = False
+                            last_err = ""
+                            for base in relay_urls:
+                                url = base.rstrip("/") + "/api/push-dump"
+                                try:
+                                    req = urllib.request.Request(
+                                        url,
+                                        data=payload,
+                                        headers=headers,
+                                        method="POST",
+                                    )
+                                    with urllib.request.urlopen(req, timeout=5) as resp:
+                                        if 200 <= resp.status < 300:
+                                            last_pushed_raw = latest["rawText"]
+                                            relay_state["status"] = f"pushed Day {latest['day']} ({latest['reportedCount']} bros) -> {base}"
+                                            relay_state["error"] = ""
+                                            relay_state["time"] = datetime.now(timezone.utc).isoformat()
+                                            print(f"[Relay] {relay_state['status']}", flush=True)
+                                            pushed = True
+                                            break
+                                except Exception as exc:
+                                    last_err = f"{base}: {exc}"
+                                    print(f"[Relay] Failed {last_err}", flush=True)
+                                    continue
+                            if not pushed:
+                                relay_state["status"] = "relay_failed"
+                                relay_state["error"] = last_err
+                                relay_state["time"] = datetime.now(timezone.utc).isoformat()
+        except Exception as exc:
+            relay_state["error"] = str(exc)
+            print(f"[Relay] Loop error: {exc}", flush=True)
+        stop_event.wait(3.0)
+
+
+def game_watcher_loop(stop_event, server):
+    # Give Battle Brothers generous time to launch via Proton on Steam Deck
+    if stop_event.wait(60.0):
+        return
+    missed = 0
+    while not stop_event.is_set():
+        try:
+            r1 = subprocess.run(["pgrep", "-fi", "BattleBrothers"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            r2 = subprocess.run(["pgrep", "-f", "AppId=365360"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if r1.returncode == 0 or r2.returncode == 0:
+                missed = 0
+            else:
+                missed += 1
+                if missed >= 6:  # ~30s after game exits
+                    print("[Deck Advisor] Battle Brothers closed — shutting down cleanly.", flush=True)
+                    stop_event.set()
+                    threading.Thread(target=server.shutdown, daemon=True).start()
+                    return
+        except Exception:
+            return
+        stop_event.wait(5.0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Battle Brothers Build Advisor — Steam Deck Server")
+    parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--log-path", type=str, default=None)
+    parser.add_argument("--watch-game", action="store_true", help="Exit ~30s after Battle Brothers closes")
+    args = parser.parse_args()
+
+    os.makedirs(DATA_DIR, exist_ok=True)
+    log_path_ref = {"path": args.log_path}
+    relay_state = {"status": "starting", "time": "", "error": ""}
+    config = load_config()
+    relay_urls = config.get("pcRelayUrls", [])
+
+    server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(log_path_ref, args.port, relay_state))
+    stop_event = threading.Event()
+
+    detected = find_log_path(args.log_path)
+    print(f"Battle Brothers Build Advisor (Steam Deck) listening on 0.0.0.0:{args.port}", flush=True)
+    for u in get_lan_urls(args.port):
+        print(f"  Phone URL: {u}", flush=True)
+    print(f"  log.html:  {detected} (exists={os.path.isfile(detected)})", flush=True)
+    if relay_urls:
+        relay_pin = str(config.get("pin", "")).strip()
+        print(f"  PC Relay:  {', '.join(relay_urls)}", flush=True)
+        threading.Thread(target=relay_watcher_loop, args=(log_path_ref, relay_urls, relay_pin, relay_state, stop_event), daemon=True).start()
+
+    if args.watch_game:
+        threading.Thread(target=game_watcher_loop, args=(stop_event, server), daemon=True).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_event.set()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
