@@ -49,6 +49,84 @@ MIME_MAP = {
     ".txt": "text/plain; charset=utf-8",
 }
 
+APP_SYNC_FILES = [
+    "index.html",
+    "styles.css",
+    "manifest.webmanifest",
+    "sw.js",
+    "js/data.js",
+    "js/crests.js",
+    "js/parser.js",
+    "js/engine.js",
+    "js/app.js",
+    "icons/icon.svg",
+    "icons/icon-192.png",
+    "icons/icon-512.png",
+]
+
+
+def sync_app_from_pc(relay_urls, relay_state):
+    """Silently pull updated web app assets from the first reachable PC relay URL.
+    Never touches data/ or config.json; safe when offline or traveling.
+    """
+    if not relay_urls:
+        relay_state["appSync"] = "no relay configured"
+        return
+    try:
+        for base in relay_urls:
+            clean = str(base or "").strip().rstrip("/")
+            if not clean:
+                continue
+            try:
+                probe_req = urllib.request.Request(clean + "/index.html", method="GET")
+                with urllib.request.urlopen(probe_req, timeout=3) as resp:
+                    if not (200 <= resp.status < 300):
+                        continue
+                    index_bytes = resp.read()
+                    if not index_bytes:
+                        continue
+            except Exception:
+                continue
+
+            updated = 0
+            fetched_map = {"index.html": index_bytes}
+            for rel in APP_SYNC_FILES:
+                try:
+                    if rel in fetched_map:
+                        data = fetched_map[rel]
+                    else:
+                        req = urllib.request.Request(clean + "/" + rel, method="GET")
+                        with urllib.request.urlopen(req, timeout=4) as resp:
+                            if not (200 <= resp.status < 300):
+                                continue
+                            data = resp.read()
+                    if not data:
+                        continue
+                    dst = os.path.join(ROOT_DIR, rel.replace("/", os.sep))
+                    existing = None
+                    if os.path.isfile(dst):
+                        with open(dst, "rb") as rf:
+                            existing = rf.read()
+                    if existing != data:
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        tmp = dst + ".tmp"
+                        with open(tmp, "wb") as wf:
+                            wf.write(data)
+                        os.replace(tmp, dst)
+                        updated += 1
+                except Exception:
+                    continue
+
+            ts = datetime.now(timezone.utc).isoformat()
+            msg = f"synced {updated} updated file(s) from {clean} at {ts}"
+            relay_state["appSync"] = msg
+            print(f"[AutoSync] {msg}", flush=True)
+            return
+
+        relay_state["appSync"] = "offline (using local copy)"
+    except Exception as exc:
+        relay_state["appSync"] = f"sync error: {exc}"
+
 
 def find_log_path(explicit_path=None):
     if explicit_path and os.path.isfile(explicit_path):
@@ -171,7 +249,7 @@ def file_signature(path):
     return (sig, ticks, size, iso)
 
 
-def make_handler(log_path_ref, port, relay_state):
+def make_handler(log_path_ref, port, relay_state, relay_urls):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return  # quiet logging
@@ -223,6 +301,7 @@ def make_handler(log_path_ref, port, relay_state):
                         "lastRelayStatus": relay_state.get("status", "idle"),
                         "lastRelayTime": relay_state.get("time", ""),
                         "lastRelayError": relay_state.get("error", ""),
+                        "appSync": relay_state.get("appSync", ""),
                         "lastWriteTimeTicks": ticks,
                         "fileSignature": sig,
                         "lastWriteTimeUtc": iso,
@@ -360,6 +439,10 @@ def make_handler(log_path_ref, port, relay_state):
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
             path = urllib.parse.unquote(parsed.path)
+            if path == "/api/sync-app":
+                sync_app_from_pc(relay_urls, relay_state)
+                self.send_json({"ok": True, "appSync": relay_state.get("appSync", "")})
+                return
             if path == "/api/state":
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 body = self.rfile.read(min(length, 10_485_760))
@@ -477,11 +560,11 @@ def main():
 
     os.makedirs(DATA_DIR, exist_ok=True)
     log_path_ref = {"path": args.log_path}
-    relay_state = {"status": "starting", "time": "", "error": ""}
+    relay_state = {"status": "starting", "time": "", "error": "", "appSync": "pending"}
     config = load_config()
     relay_urls = config.get("pcRelayUrls", [])
 
-    server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(log_path_ref, args.port, relay_state))
+    server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(log_path_ref, args.port, relay_state, relay_urls))
     stop_event = threading.Event()
 
     detected = find_log_path(args.log_path)
@@ -492,6 +575,7 @@ def main():
     if relay_urls:
         relay_pin = str(config.get("pin", "")).strip()
         print(f"  PC Relay:  {', '.join(relay_urls)}", flush=True)
+        threading.Thread(target=sync_app_from_pc, args=(relay_urls, relay_state), daemon=True).start()
         threading.Thread(target=relay_watcher_loop, args=(log_path_ref, relay_urls, relay_pin, relay_state, stop_event), daemon=True).start()
 
     if args.watch_game:
