@@ -11,8 +11,8 @@ A zero-dependency web app, installable Android PWA, and live second-screen compa
 
 ## Screenshots
 
-### The Mercenary Guild Hall — Real In-Game Portraits & Build Master Verdict Contract
-![The Mercenary Guild Hall](docs/screenshot-guild-hall.jpg)
+### The Mercenary Guild Hall — Real In-Game Portraits, Company Logo & Build Master Verdict Contract
+![The Mercenary Guild Hall](docs/screenshot-guild-hall-v2.jpg)
 
 ### Build Masters & Credits Hall of Fame (13 Custom Heraldic Crests)
 ![Build Masters Hall of Fame](docs/screenshot-masters.png)
@@ -32,7 +32,8 @@ A zero-dependency web app, installable Android PWA, and live second-screen compa
   - **Build Master's Official Verdict Contract:** Aged-vellum contract crowned by an oversized **`94px` Creator Heraldic Crest**, embossed watermark, crimson wax seal, threshold checks, direct **Watch / Read Guide ↗** CTA, and Lock button.
   - **#2 Alternative Stamped Mini-Contract & One-Tap Master Dock:** Switch between all 13 Build Modes in a single tap.
   - **Connected Horizontal Perk Progression Timeline:** Visual Lvl 2–11 track (red `OFF-PLAN`, green `PICKED`, glowing amber `PICK NOW`) paired with a collapsible full 9-column stat projection table.
-- **Real 1:1 In-Game Bro Portraits (`mod_roster_dump v1.1.1+`):** Automatic on PC & Steam Deck live servers, plus a 100% local browser `data_001.dat` loader for GitHub Pages users (with stylized SVG fallback medallions when unconfigured).
+  - **Mercenary Company Logo Nameplate (`mod_roster_dump v1.1.2+`):** Automatically pulls your company name and campaign origin into the topbar in forged *Battle Brothers* logo lettering (`Cinzel`, tall initials, engraved spear-rule, matched to every skin).
+  - **Real 1:1 In-Game Bro Portraits (`mod_roster_dump v1.1.1+`):** Automatic on PC & Steam Deck live servers, plus a 100% local browser `data_001.dat` loader for GitHub Pages users (with stylized SVG fallback medallions when unconfigured).
 - **13 Grouped Build Modes & 21 Archetypes:**
   - **Meta Compilations:** YouTube Meta (17), Reddit Meta (13), All Builds Combined (21)
   - **YouTube Build Masters:** Daddy Dont Miss (strict 8-build Attack/Defense framework), Klevinduck (9), FeedingFriendly (12), CarveaHole (9), FilthyRobot (8), Deducter (10), Slurgi (9)
