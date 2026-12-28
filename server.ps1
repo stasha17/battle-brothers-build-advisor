@@ -5,6 +5,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.Drawing
 
 # Single-instance guard so login startup & launcher never spawn duplicate servers
 $MutexName = "Global\BattleBrothersBuildAdvisorServer_$Port"
@@ -23,6 +25,11 @@ $PushedDumpsPath = Join-Path $DataDir 'pushed-dumps.json'
 $LastPcDumpPath = Join-Path $DataDir 'last-pc-dump.json'
 $PinPath = Join-Path $DataDir 'pin.json'
 $LocalConfigPath = Join-Path $DataDir 'local-config.json'
+$PortraitCacheDir = Join-Path $DataDir 'portrait-cache'
+$script:BrushIndex = $null
+$script:BrushIndexSource = ''
+$script:AtlasBitmaps = @{}
+$script:AtlasZipPath = ''
 $script:FailedPinAttempts = 0
 $script:LockoutUntilUtc = [DateTime]::MinValue
 
@@ -385,6 +392,240 @@ function Load-LastPcDumps {
     } catch { return ,@() }
 }
 
+function Get-DataArchivePath {
+    if (-not $ModsDir) { return '' }
+    $cand = Join-Path $ModsDir 'data_001.dat'
+    if (Test-Path -LiteralPath $cand -PathType Leaf) { return $cand }
+    return ''
+}
+
+function Read-BrushBytesIntoIndex {
+    param(
+        [byte[]]$Bytes,
+        [hashtable]$Index,
+        [string]$ArchivePath
+    )
+    if (-not $Bytes -or $Bytes.Length -lt 34) { return 0 }
+    $ms = New-Object System.IO.MemoryStream(,$Bytes)
+    $br = New-Object System.IO.BinaryReader($ms)
+    $added = 0
+    try {
+        $magic = $br.ReadUInt32()
+        if ($magic -ne [uint32]3131964077) { return 0 }
+        $null = $br.ReadUInt16() # version (17)
+        $sheetLen = $br.ReadUInt16()
+        $sheetPath = [System.Text.Encoding]::ASCII.GetString($br.ReadBytes($sheetLen))
+        $sheetW = $br.ReadUInt16()
+        $sheetH = $br.ReadUInt16()
+        $null = $br.ReadBytes(12)
+        $count = $br.ReadUInt32()
+        $null = $br.ReadBytes(6)
+        for ($i = 0; $i -lt $count; $i++) {
+            if (($ms.Position + 10) -gt $Bytes.Length) { break }
+            $null = $br.ReadUInt64()
+            $idLen = $br.ReadUInt16()
+            if (($ms.Position + $idLen + 47) -gt $Bytes.Length) { break }
+            $id = [System.Text.Encoding]::ASCII.GetString($br.ReadBytes($idLen))
+            $null = $br.ReadUInt64()
+            $null = $br.ReadInt32() # w
+            $null = $br.ReadInt32() # h
+            $offX = $br.ReadInt16()
+            $offY = $br.ReadInt16()
+            $null = $br.ReadBytes(33)
+            $fc = $br.ReadUInt16()
+            $u0 = 0.0; $u1 = 0.0; $v0 = 0.0; $v1 = 0.0; $l = 0.0; $b = 0.0
+            for ($fi = 0; $fi -lt $fc; $fi++) {
+                if (($ms.Position + 2) -gt $Bytes.Length) { break }
+                $srcLen = $br.ReadUInt16()
+                if (($ms.Position + $srcLen + 32) -gt $Bytes.Length) { break }
+                $null = $br.ReadBytes($srcLen)
+                $fu0 = $br.ReadSingle(); $fu1 = $br.ReadSingle()
+                $fv0 = $br.ReadSingle(); $fv1 = $br.ReadSingle()
+                $fl = $br.ReadSingle(); $null = $br.ReadSingle()
+                $null = $br.ReadSingle(); $fb = $br.ReadSingle()
+                if ($fi -eq 0) {
+                    $u0 = $fu0; $u1 = $fu1; $v0 = $fv0; $v1 = $fv1; $l = $fl; $b = $fb
+                }
+            }
+            if (($ms.Position + 3) -le $Bytes.Length) { $null = $br.ReadBytes(3) }
+            $sx = [int][Math]::Round($u0 * $sheetW)
+            $sy = [int][Math]::Round($v0 * $sheetH)
+            $sw = [int][Math]::Round(($u1 - $u0) * $sheetW)
+            $sh = [int][Math]::Round(($v1 - $v0) * $sheetH)
+            if ($sw -gt 0 -and $sh -gt 0 -and $id) {
+                $Index[$id] = @{
+                    archive = $ArchivePath
+                    sheet   = $sheetPath
+                    sx      = $sx
+                    sy      = $sy
+                    sw      = $sw
+                    sh      = $sh
+                    l       = $l
+                    b       = $b
+                    offX    = $offX
+                    offY    = $offY
+                }
+                $added++
+            }
+        }
+    } catch { } finally {
+        $br.Dispose()
+        $ms.Dispose()
+    }
+    return $added
+}
+
+function Initialize-BrushIndex {
+    $datPath = Get-DataArchivePath
+    if (-not $datPath) { return $false }
+    if ($null -ne $script:BrushIndex -and $script:BrushIndexSource -eq $datPath) { return $true }
+
+    $idx = @{}
+    $zip = $null
+    try {
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($datPath)
+        for ($bi = 0; $bi -le 7; $bi++) {
+            $entry = $zip.GetEntry("brushes/entity_$bi.brush")
+            if (-not $entry) { continue }
+            $ms = New-Object System.IO.MemoryStream
+            $s = $entry.Open()
+            try { $s.CopyTo($ms) } finally { $s.Dispose() }
+            $null = Read-BrushBytesIntoIndex -Bytes $ms.ToArray() -Index $idx -ArchivePath $datPath
+            $ms.Dispose()
+        }
+    } catch {
+        Write-Host "  [Portraits] Failed to read data_001.dat: $($_.Exception.Message)" -ForegroundColor Yellow
+        return $false
+    } finally {
+        if ($zip) { $zip.Dispose() }
+    }
+
+    $script:BrushIndex = $idx
+    $script:BrushIndexSource = $datPath
+    Write-Host "  [Portraits] Indexed $($idx.Count) Battle Brothers bust sprites from data_001.dat" -ForegroundColor Green
+    return ($idx.Count -gt 0)
+}
+
+function Get-AtlasBitmap {
+    param(
+        [string]$ArchivePath,
+        [string]$SheetPath
+    )
+    $key = "$ArchivePath|$SheetPath"
+    if ($script:AtlasBitmaps.ContainsKey($key)) {
+        return $script:AtlasBitmaps[$key]
+    }
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $entry = $zip.GetEntry($SheetPath)
+        if (-not $entry) { return $null }
+        $ms = New-Object System.IO.MemoryStream
+        $s = $entry.Open()
+        try { $s.CopyTo($ms) } finally { $s.Dispose() }
+        $ms.Position = 0
+        $bmp = [System.Drawing.Image]::FromStream($ms)
+        # Keep $ms alive for the lifetime of GDI+ Image by cloning into a fresh Bitmap
+        $copy = New-Object System.Drawing.Bitmap($bmp.Width, $bmp.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $cg = [System.Drawing.Graphics]::FromImage($copy)
+        $cg.DrawImage($bmp, 0, 0, $bmp.Width, $bmp.Height)
+        $cg.Dispose()
+        $bmp.Dispose()
+        $ms.Dispose()
+        $script:AtlasBitmaps[$key] = $copy
+        return $copy
+    } finally {
+        $zip.Dispose()
+    }
+}
+
+function Render-PortraitPng {
+    param([string[]]$LayerIds)
+    $cleanIds = New-Object System.Collections.ArrayList
+    foreach ($raw in $LayerIds) {
+        $id = ([string]$raw).Trim()
+        if (-not $id) { continue }
+        if ($id -notmatch '^[a-zA-Z0-9_\-]+$') { continue }
+        [void]$cleanIds.Add($id)
+        if ($cleanIds.Count -ge 24) { break }
+    }
+    if ($cleanIds.Count -eq 0) { return $null }
+
+    if (-not (Test-Path -LiteralPath $PortraitCacheDir)) {
+        New-Item -ItemType Directory -Path $PortraitCacheDir -Force | Out-Null
+    }
+    $joined = ($cleanIds.ToArray() -join ',')
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("v1:$joined"))
+        $hashHex = ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+    $cachePath = Join-Path $PortraitCacheDir "$hashHex.png"
+    if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+        return [System.IO.File]::ReadAllBytes($cachePath)
+    }
+
+    if (-not (Initialize-BrushIndex)) { return $null }
+
+    $outW = 140
+    $outH = 164
+    $cx = 70
+    $cy = 114
+    $outBmp = New-Object System.Drawing.Bitmap($outW, $outH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($outBmp)
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
+
+    $drawn = 0
+    try {
+        foreach ($lid in $cleanIds) {
+            if (-not $script:BrushIndex.ContainsKey($lid)) { continue }
+            $sp = $script:BrushIndex[$lid]
+            $atlas = Get-AtlasBitmap -ArchivePath $sp.archive -SheetPath $sp.sheet
+            if ($null -eq $atlas) { continue }
+            if ($sp.sw -le 0 -or $sp.sh -le 0) { continue }
+            if ($sp.sx -lt 0 -or $sp.sy -lt 0 -or ($sp.sx + $sp.sw) -gt $atlas.Width -or ($sp.sy + $sp.sh) -gt $atlas.Height) { continue }
+
+            $crop = New-Object System.Drawing.Bitmap($sp.sw, $sp.sh, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $cg = [System.Drawing.Graphics]::FromImage($crop)
+            $cg.DrawImage($atlas, (New-Object System.Drawing.Rectangle(0, 0, $sp.sw, $sp.sh)), (New-Object System.Drawing.Rectangle($sp.sx, $sp.sy, $sp.sw, $sp.sh)), [System.Drawing.GraphicsUnit]::Pixel)
+            $cg.Dispose()
+            # Battle Brothers sprite atlases store slices vertically flipped
+            $crop.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipY)
+
+            $dx = [int][Math]::Round($cx + $sp.l + $sp.offX)
+            $dy = [int][Math]::Round($cy - $sp.b - $sp.offY)
+            $g.DrawImage($crop, $dx, $dy, $sp.sw, $sp.sh)
+            $crop.Dispose()
+            $drawn++
+        }
+    } finally {
+        $g.Dispose()
+    }
+
+    if ($drawn -eq 0) {
+        $outBmp.Dispose()
+        return $null
+    }
+
+    $pngMs = New-Object System.IO.MemoryStream
+    try {
+        $outBmp.Save($pngMs, [System.Drawing.Imaging.ImageFormat]::Png)
+        $pngBytes = $pngMs.ToArray()
+    } finally {
+        $pngMs.Dispose()
+        $outBmp.Dispose()
+    }
+
+    try {
+        [System.IO.File]::WriteAllBytes($cachePath, $pngBytes)
+    } catch { }
+    return $pngBytes
+}
+
 function Get-AccessPin {
     if (Test-Path -LiteralPath $PinPath) {
         try {
@@ -561,7 +802,36 @@ try {
                     hasPushedDeckDump   = ($pushedCount -gt 0)
                     lastPushedDeckAtUtc = $lastPushedAt
                     modsCount           = $modsCount
+                    portraitsAvailable  = [bool](Get-DataArchivePath)
+                    portraitMode        = if (Get-DataArchivePath) { 'pc' } else { 'none' }
                 }
+                continue
+            }
+
+            if ($UrlPath -eq '/api/portrait') {
+                if (-not (Require-ValidPin -Stream $Stream -Req $Req)) { continue }
+                $layersParam = if ($Req.Query.ContainsKey('layers')) { [string]$Req.Query['layers'] } else { '' }
+                if (-not $layersParam) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Missing layers parameter' } -StatusCode 400
+                    continue
+                }
+                $ids = @($layersParam -split ',')
+                $pngBytes = Render-PortraitPng -LayerIds $ids
+                if ($null -eq $pngBytes -or $pngBytes.Length -eq 0) {
+                    Send-HttpJson -Stream $Stream -Object @{ ok = $false; error = 'Portrait unavailable (check data_001.dat or sprite IDs)' } -StatusCode 404
+                    continue
+                }
+                $headerText = "HTTP/1.1 200 OK`r`n" +
+                              "Content-Type: image/png`r`n" +
+                              "Content-Length: $($pngBytes.Length)`r`n" +
+                              "Cache-Control: private, max-age=3600`r`n" +
+                              "Access-Control-Allow-Origin: *`r`n" +
+                              "Access-Control-Allow-Headers: Content-Type, X-BB-Pin`r`n" +
+                              "Connection: close`r`n`r`n"
+                $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($headerText)
+                $Stream.Write($headerBytes, 0, $headerBytes.Length)
+                $Stream.Write($pngBytes, 0, $pngBytes.Length)
+                $Stream.Flush()
                 continue
             }
 

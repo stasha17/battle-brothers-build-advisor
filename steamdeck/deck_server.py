@@ -9,11 +9,13 @@ Battle Brothers Build Advisor — Steam Deck Companion Server (Zero Dependencies
 """
 import argparse
 import glob
+import hashlib
 import json
 import mimetypes
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -21,6 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -57,6 +60,7 @@ APP_SYNC_FILES = [
     "sw.js",
     "js/data.js",
     "js/crests.js",
+    "js/portraits.js",
     "js/parser.js",
     "js/engine.js",
     "js/app.js",
@@ -64,6 +68,108 @@ APP_SYNC_FILES = [
     "icons/icon-192.png",
     "icons/icon-512.png",
 ]
+
+
+def find_game_dat_path():
+    home = os.path.expanduser("~")
+    candidates = [
+        os.path.join(home, ".local/share/Steam/steamapps/common/Battle Brothers/data/data_001.dat"),
+        os.path.join(home, ".steam/steam/steamapps/common/Battle Brothers/data/data_001.dat"),
+    ]
+    candidates.extend(glob.glob("/run/media/*/*/steamapps/common/Battle Brothers/data/data_001.dat"))
+    candidates.extend(glob.glob("/run/media/*/steamapps/common/Battle Brothers/data/data_001.dat"))
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+_BRUSH_CACHE = {"dat_path": None, "mtime": None, "index": None}
+_BRUSH_LOCK = threading.Lock()
+
+
+def parse_brush_bytes(data, sheet_idx):
+    """Parse Battle Brothers v17 binary .brush bytes into compact sprite rects."""
+    out = {}
+    pos = 0
+    n = len(data)
+    if n < 34:
+        return out
+    magic, ver, sheet_len = struct.unpack_from("<IHH", data, pos)
+    pos += 8
+    if magic != 0xBAADFAAD:
+        return out
+    pos += sheet_len
+    sheet_w, sheet_h = struct.unpack_from("<HH", data, pos)
+    pos += 4
+    pos += 12
+    (count,) = struct.unpack_from("<I", data, pos)
+    pos += 4
+    pos += 6
+    for _ in range(count):
+        if pos + 10 > n:
+            break
+        pos += 8
+        (id_len,) = struct.unpack_from("<H", data, pos)
+        pos += 2
+        if pos + id_len + 47 > n:
+            break
+        sid = data[pos : pos + id_len].decode("ascii", errors="ignore")
+        pos += id_len
+        pos += 8
+        w, h, off_x, off_y = struct.unpack_from("<iihh", data, pos)
+        pos += 12
+        pos += 33
+        (fc,) = struct.unpack_from("<H", data, pos)
+        pos += 2
+        u0 = u1 = v0 = v1 = left = right = top = bottom = 0.0
+        for fi in range(fc):
+            if pos + 2 > n:
+                break
+            (src_len,) = struct.unpack_from("<H", data, pos)
+            pos += 2 + src_len
+            if pos + 32 > n:
+                break
+            fu0, fu1, fv0, fv1, fl, fr, ft, fb = struct.unpack_from("<8f", data, pos)
+            pos += 32
+            if fi == 0:
+                u0, u1, v0, v1, left, right, top, bottom = fu0, fu1, fv0, fv1, fl, fr, ft, fb
+        pos += 3
+        sx = int(round(u0 * sheet_w))
+        sy = int(round(v0 * sheet_h))
+        sw = int(round((u1 - u0) * sheet_w))
+        sh = int(round((v1 - v0) * sheet_h))
+        if sw > 0 and sh > 0 and sid and sid not in out:
+            out[sid] = [sheet_idx, sx, sy, sw, sh, round(left, 1), round(bottom, 1), off_x, off_y]
+    return out
+
+
+def load_brush_index(dat_path):
+    if not dat_path or not os.path.isfile(dat_path):
+        return None
+    st = os.stat(dat_path)
+    with _BRUSH_LOCK:
+        if _BRUSH_CACHE["dat_path"] == dat_path and _BRUSH_CACHE["mtime"] == st.st_mtime and _BRUSH_CACHE["index"] is not None:
+            return _BRUSH_CACHE["index"]
+        combined = {}
+        try:
+            with zipfile.ZipFile(dat_path, "r") as zf:
+                names = set(zf.namelist())
+                for bi in range(8):
+                    bname = f"brushes/entity_{bi}.brush"
+                    if bname not in names:
+                        continue
+                    parsed = parse_brush_bytes(zf.read(bname), bi)
+                    for k, v in parsed.items():
+                        if k not in combined:
+                            combined[k] = v
+        except Exception as exc:
+            print(f"[Portraits] Failed to read brush index: {exc}", flush=True)
+            return None
+        _BRUSH_CACHE["dat_path"] = dat_path
+        _BRUSH_CACHE["mtime"] = st.st_mtime
+        _BRUSH_CACHE["index"] = combined
+        return combined
 
 
 def sync_app_from_pc(relay_urls, relay_state):
@@ -310,8 +416,53 @@ def make_handler(log_path_ref, port, relay_state, relay_urls):
                         "lanUrls": get_lan_urls(port),
                         "tailscaleHttpsUrl": "",
                         "hasPushedDeckDump": False,
+                        "portraitsAvailable": bool(find_game_dat_path()),
+                        "portraitMode": "atlas" if find_game_dat_path() else "none",
                     }
                 )
+                return
+
+            if path == "/api/brush-index":
+                dat_path = find_game_dat_path()
+                if not dat_path:
+                    self.send_json({"ok": False, "error": "Battle Brothers data_001.dat not found"}, status=404)
+                    return
+                idx = load_brush_index(dat_path)
+                if not idx:
+                    self.send_json({"ok": False, "error": "Failed to parse brush index"}, status=500)
+                    return
+                raw = json.dumps({"ok": True, "sprites": idx}, separators=(",", ":")).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            atlas_match = re.match(r"^/api/atlas/entity_([0-7])\.png$", path)
+            if atlas_match:
+                dat_path = find_game_dat_path()
+                if not dat_path:
+                    self.send_bytes(b"Not Found", "text/plain; charset=utf-8", 404)
+                    return
+                entry_name = f"gfx/entity_{atlas_match.group(1)}.png"
+                try:
+                    with zipfile.ZipFile(dat_path, "r") as zf:
+                        if entry_name not in zf.namelist():
+                            self.send_bytes(b"Not Found", "text/plain; charset=utf-8", 404)
+                            return
+                        png_bytes = zf.read(entry_name)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(png_bytes)))
+                    self.send_header("Cache-Control", "public, max-age=86400")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(png_bytes)
+                except Exception as exc:
+                    self.send_json({"ok": False, "error": str(exc)}, status=500)
                 return
 
             if path == "/api/log":

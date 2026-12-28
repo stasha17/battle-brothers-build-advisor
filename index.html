@@ -58,6 +58,10 @@
           <span>Auto (5s)</span>
         </label>
 
+        <button id="btnPortraits" class="btn btn-ghost" title="Real In-Game Bro Portraits (PC Auto / Deck Auto / GitHub Pages data_001.dat loader)">
+          🪖 <span id="portraitsBtnLabel">Portraits</span>
+        </button>
+
         <button id="btnPaste" class="btn" title="Paste a ROSTER_DUMP block or load log.html file">
           📋 Paste / Load log.html
         </button>
@@ -352,6 +356,48 @@
     </div>
   </div>
 
+  <!-- Modal: Real In-Game Bro Portraits (Option P1) -->
+  <div id="modalPortraits" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>🪖 Real In-Game Bro Portraits</h2>
+        <button class="modal-close" data-close="modalPortraits">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="portraitStatusCard" class="guide-build-card" style="margin-bottom:12px;">
+          <h3 id="portraitStatusTitle">Checking Portrait Source…</h3>
+          <p id="portraitStatusDesc" class="muted" style="margin:4px 0 0; font-size:12px;"></p>
+        </div>
+
+        <div id="portraitLocalLoaderCard" class="guide-build-card">
+          <h3>Browser Local Loader (For GitHub Pages / Offline Web Users)</h3>
+          <p class="muted" style="margin:4px 0 10px; font-size:12px;">
+            Playing from <code>stasha17.github.io</code> without the PC/Steam Deck live server? Select your own legal copy of Battle Brothers' <code>data_001.dat</code> once (usually inside <code>Steam\steamapps\common\Battle Brothers\data\</code>). Your browser extracts only the bust sprite sheets <strong>100% locally on your device</strong> (zero uploads) and caches them in IndexedDB for every future visit.
+          </p>
+          <div id="datDropZone" class="drop-zone" style="padding:18px;">
+            <div class="drop-icon">🛡️</div>
+            <div>Drag &amp; drop <code>data_001.dat</code> here, or</div>
+            <label class="btn btn-amber" style="margin-top:8px; display:inline-flex; cursor:pointer;">
+              Choose data_001.dat
+              <input type="file" id="datFileInput" accept=".dat,.zip" hidden />
+            </label>
+          </div>
+          <div id="datProgressWrap" class="dat-progress-wrap hidden">
+            <div class="dat-progress-track"><div id="datProgressBar" class="dat-progress-bar" style="width:0%"></div></div>
+            <div id="datProgressText" class="muted" style="font-size:11.5px; margin-top:4px;">Starting…</div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap;">
+            <span class="muted" style="font-size:11px;">Requires <code>mod_roster_dump</code> <strong>v1.1.1+</strong> (exports the <code>Sprites</code> column on F5).</span>
+            <button id="btnClearPortraitCache" class="btn btn-sm btn-danger hidden">🗑 Clear Cached Portraits</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-amber" data-close="modalPortraits">Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Reference Guide (Build Masters, Part 3 Traits & All 21 Builds) -->
   <div id="modalGuide" class="modal-backdrop hidden">
     <div class="modal modal-xl">
@@ -374,6 +420,7 @@
   <!-- Classic global scripts (works on both http:// and file://) -->
   <script src="js/data.js"></script>
   <script src="js/crests.js"></script>
+  <script src="js/portraits.js"></script>
   <script src="js/parser.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/app.js"></script>

@@ -2,20 +2,17 @@
 
 ![Battle Brothers Build Advisor](docs/hero-banner-v2.png)
 
-A zero-dependency web app, installable Android PWA, and live second-screen companion for **Battle Brothers**. Evaluate every mercenary's Level 11 stat projection, potential tier, permanent injuries, and perk progression across **13 Build Modes** and **21 Archetypes** — complete with bespoke heraldic SVG crests crediting the YouTube and `r/BattleBrothers` build masters who inspired them.
+A zero-dependency web app, installable Android PWA, and live second-screen companion for **Battle Brothers** — styled as **The Mercenary Guild Hall**. View your brothers' **real 1:1 in-game bust portraits** (with a live **Helmet: ON / OFF** toggle) pulled straight from your own legal game files, and evaluate every mercenary's Level 11 stat projection, potential tier, permanent injuries, and perk progression across **13 Build Modes** and **21 Archetypes** — crowned by bespoke heraldic SVG crests crediting the YouTube and `r/BattleBrothers` build masters who inspired them.
 
-- **Live Web Demo (GitHub Pages — Paste & Tryout Mode):** `https://stasha17.github.io/battle-brothers-build-advisor/`
-- **Companion Mod (Required for Live `F5` Sync):** **[Roster Log Exporter (`mod_roster_dump`) on Nexus Mods](https://www.nexusmods.com/battlebrothers/mods/1382)** *(requires [Modern Hooks v0.7.0+](https://www.nexusmods.com/battlebrothers/mods/681); Paste & Manual Tryout modes work with zero mods)*
+- **Live Web Demo (GitHub Pages — Paste / Tryout + Local `data_001.dat` Portrait Loader):** `https://stasha17.github.io/battle-brothers-build-advisor/`
+- **Companion Mod (Required for Live `F5` Sync & Real Portraits):** **[Roster Log Exporter (`mod_roster_dump` v1.1.1+) on Nexus Mods](https://www.nexusmods.com/battlebrothers/mods/1382)** *(requires [Modern Hooks v0.7.0+](https://www.nexusmods.com/battlebrothers/mods/681); Paste & Manual Tryout modes work with zero mods)*
 
 ---
 
 ## Screenshots
 
-### Desktop 4-Part Evaluation & Stat Projection
-![Desktop Evaluation View](docs/screenshot-desktop.png)
-
-### Recommended Build Archetypes with Creator Crests
-![Recommended Build Archetypes](docs/screenshot-desktop-builds.png)
+### The Mercenary Guild Hall — Real In-Game Portraits & Build Master Verdict Contract
+![The Mercenary Guild Hall](docs/screenshot-guild-hall.jpg)
 
 ### Build Masters & Credits Hall of Fame (13 Custom Heraldic Crests)
 ![Build Masters Hall of Fame](docs/screenshot-masters.png)
@@ -29,20 +26,44 @@ A zero-dependency web app, installable Android PWA, and live second-screen compa
 
 ## Features
 
+- **The Mercenary Guild Hall UI:**
+  - **Visual Portrait Roster Cards:** Every bro in the sidebar displays his real painted bust, tier-colored border glow, role badge, key projected stats, and injury/status tags.
+  - **Collectible Tier Hero Card:** Gilded tier crown (`S`–`D`), warm torchlit portrait stage, live **🪖 Helmet: ON / OFF** toggle (revealing hair, beard, and scars underneath), traits/injuries, and a crisp 2-column Level 11 stat ledger.
+  - **Build Master's Official Verdict Contract:** Aged-vellum contract crowned by an oversized **`94px` Creator Heraldic Crest**, embossed watermark, crimson wax seal, threshold checks, direct **Watch / Read Guide ↗** CTA, and Lock button.
+  - **#2 Alternative Stamped Mini-Contract & One-Tap Master Dock:** Switch between all 13 Build Modes in a single tap.
+  - **Connected Horizontal Perk Progression Timeline:** Visual Lvl 2–11 track (red `OFF-PLAN`, green `PICKED`, glowing amber `PICK NOW`) paired with a collapsible full 9-column stat projection table.
+- **Real 1:1 In-Game Bro Portraits (`mod_roster_dump v1.1.1+`):** Automatic on PC & Steam Deck live servers, plus a 100% local browser `data_001.dat` loader for GitHub Pages users (with stylized SVG fallback medallions when unconfigured).
 - **13 Grouped Build Modes & 21 Archetypes:**
   - **Meta Compilations:** YouTube Meta (17), Reddit Meta (13), All Builds Combined (21)
   - **YouTube Build Masters:** Daddy Dont Miss (strict 8-build Attack/Defense framework), Klevinduck (9), FeedingFriendly (12), CarveaHole (9), FilthyRobot (8), Deducter (10), Slurgi (9)
   - **Reddit Community (`r/BattleBrothers`):** Top Builds (10), SomeWeirdSins / Sins' Sheet (10), Cult Classics (8)
-- **Custom Heraldic SVG Crests:** Original, dependency-free medieval shield emblems that morph the topbar crest, power the Active Mode Credit Bar, badge every `#1` / `#2` build card, and populate the **🏆 Build Masters & Credits** Hall of Fame modal.
+- **Custom Heraldic SVG Crests:** Original, dependency-free medieval shield emblems that morph the topbar crest, crown every Verdict Contract, stamp every `#2 Alternative` banner, power the One-Tap Master Dock, and populate the **🏆 Build Masters & Credits** Hall of Fame modal.
 - **Strict 4-Part Evaluation Framework:**
   1. Primary Role (`Attack` vs `Defense` + Golden Rule)
   2. Level 11 Stat Projection *(Before Gifted)* with exact flat trait modifiers and permanent injury `%` multipliers
   3. `#1 Best Build` + `#2 Alternative` + `Compare All Builds`
-  4. Perk Progression (2-pass matching, prominent `OFF-PLAN` rows, high-visibility `✓ Picked` vs `(not picked)` alternates) & Stat Leveling
-- **Permanent Injuries & Water Skin Preview:** Accurate `%` multipliers for all 11 official permanent injuries (e.g., *Broken Elbow Joint*, *Partly Collapsed Lung*, *Missing Finger*, *Brain Damage*) plus a 1-click **`🧪 Preview w/ Water Skin`** toggle.
+  4. Perk Progression (2-pass matching, prominent red-hazed `OFF-PLAN` rows, high-visibility `✓ Picked` vs `(not picked)` alternates) & Stat Leveling
+- **Permanent Injuries & Water Skin Preview:** Accurate `%` multipliers for all 11 official permanent injuries (e.g., *Broken Elbow Joint*, *Partly Collapsed Lung*, *Missing Finger*, *Brain Damage*) plus a 1-click **`🧪 Water Skin`** preview toggle.
 - **Bro Potential Tiers (`S / A / B / C / D`):** Calibrated across 5 tracks (Melee Frontline, Tank, Ranged DPS, Init Assassin, Bannerman) with `Keepers (S/A)` filtering and sorting.
 - **6 One-Click Equipment Skins:** Switch instantly between **Dark Iron**, **Bloody Armor**, **Old Mace**, **Rusty Flail**, **New Steel**, and **Campaign Parchment** (warm aged vellum & sepia ink).
 - **Offline-Ready PWA & Steam Deck Companion:** Works on desktop, tablet, and phone (with optional Steam Deck `F5` relay over Wi-Fi or offline hotspot mode).
+
+---
+
+## Real In-Game Bro Portraits — How It Works & Legal / Copyright Statement
+
+### How the Image Logic Works (All 3 Modes)
+Instead of hosting or redistributing game art, the app reads your brother's exact paper-doll layers from **your own local copy of Battle Brothers**:
+
+1. **Mod Exporter (`mod_roster_dump` v1.1.1+):** On every `F5` quicksave, the companion mod appends a tiny plain-text `Sprites` column to `log.html` listing each brother's active visual layer IDs (`socket`, `body`, `armor`, `surcoat`, armor attachments, `head`, tattoos, permanent injury scars, `beard`, `hair`, `helmet`, plus `:h` markers for hair/beard hidden under a helmet so the **Helmet: ON / OFF** toggle works cleanly). Zero images are written into your save or log.
+2. **PC Live Server (`server.ps1`):** Reads Battle Brothers' binary `.brush` v17 metadata and `gfx/entity_0..7.png` sprite sheets straight out of your local `Battle Brothers\data\data_001.dat` archive at runtime, flips each atlas slice from OpenGL texture orientation, composites a crisp `140×164` transparent PNG, and caches it strictly locally in gitignored `data/portrait-cache/` via PIN-protected `GET /api/portrait`.
+3. **Steam Deck Server (`deck_server.py`):** Zero-dependency Python 3 stdlib parses the brush index and streams the sprite sheets straight from the Steam Deck's local `data_001.dat`, compositing each bust on an offscreen `<canvas>` inside your phone's browser.
+4. **GitHub Pages / Browser-Only (`stasha17.github.io`):** Click **🪖 Portraits** in the topbar and select your own `Battle Brothers\data\data_001.dat` file once. Pure client-side JavaScript reads only the 8 entity brushes and sprite sheets using `File.slice()` + native `DecompressionStream('deflate-raw')` **100% locally inside your browser** (zero uploads, nothing leaves your computer) and caches them in `IndexedDB`. Without game files, the app displays original stylized SVG mercenary fallback medallions.
+
+### Legal & Copyright Statement (Why This Is OK)
+- **Zero Copyrighted Game Assets Distributed:** This repository, its releases, and the live GitHub Pages site contain **zero** Overhype Studios textures, `.png` sprites, `.brush` files, sounds, or game archives. `.gitignore` strictly excludes `data/` and `data/portrait-cache/`.
+- **Bring-Your-Own-Game-Files Architecture:** Following long-established open-source game companion and engine reimplementation practices (such as *OpenMW*, *DevilutionX*, *OpenRCT2*, and *BB Sprite Editor*), game graphics are read **exclusively at runtime on the user's own device** from their own legally purchased copy of *Battle Brothers*. Nothing is re-hosted, redistributed, or uploaded to any server.
+- **Unofficial, Non-Commercial Fan Utility:** Released free and open source under the MIT License. Not affiliated with, sponsored by, or endorsed by Overhype Studios. *Battle Brothers* is a trademark of Overhype Studios.
 
 ---
 

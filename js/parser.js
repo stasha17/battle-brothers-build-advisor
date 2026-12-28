@@ -93,6 +93,29 @@
       .map((p) => (data ? data.normalizePerkName(p) : p));
   }
 
+  function parseSpritesCell(cell) {
+    const raw = String(cell || '').trim();
+    if (!raw || raw.toLowerCase() === 'none') return [];
+    const entries = [];
+    raw.split(',').forEach((part) => {
+      const p = part.trim();
+      if (!p) return;
+      const eq = p.indexOf('=');
+      if (eq <= 0) return;
+      const slot = p.slice(0, eq).trim();
+      let rest = p.slice(eq + 1).trim();
+      let hiddenByHelmet = false;
+      if (rest.endsWith(':h')) {
+        hiddenByHelmet = true;
+        rest = rest.slice(0, -2).trim();
+      }
+      if (!slot || !rest) return;
+      if (!/^[a-zA-Z0-9_\-]+$/.test(rest)) return;
+      entries.push({ slot, id: rest, hiddenByHelmet });
+    });
+    return entries;
+  }
+
   function parseBroRow(line, index) {
     const cols = line.split('|').map((c) => c.trim());
     if (cols.length < 13) return null;
@@ -125,6 +148,7 @@
 
     const parsedMeta = parseTraitsCell(cols[13] || '');
     const perks = parsePerksCell(cols[14] || '');
+    const sprites = parseSpritesCell(cols[15] || '');
 
     const id = slugify(name) + '__' + slugify(background || 'bg');
 
@@ -141,6 +165,7 @@
       injuries: parsedMeta.injuries,
       moodCheck: parsedMeta.moodCheck,
       perks,
+      sprites,
       source: 'dump',
       rawLine: line
     };
@@ -270,6 +295,7 @@
       injuries: [],
       moodCheck: null,
       perks: (input.perks || []).map((p) => (data ? data.normalizePerkName(p) : p)),
+      sprites: [],
       source: 'manual'
     };
   }

@@ -542,24 +542,27 @@
   function renderCrest(crestId, opts) {
     const o = opts || {};
     const size = o.size || 'md';
-    const showRibbon = size === 'sm' ? false : (o.showRibbon !== undefined ? o.showRibbon : true);
+    const isWatermark = !!o.watermark;
+    const showRibbon = (size === 'sm' || size === 'dock' || isWatermark) ? false : (o.showRibbon !== undefined ? o.showRibbon : true);
     const meta = getCrestMeta(crestId, o.label);
     const p = 'c' + (++uidCounter) + '_';
 
     const dims = {
       sm: { w: 18, h: 21 },
       md: { w: 32, h: 37 },
+      dock: { w: 40, h: 46 },
       lg: { w: 46, h: 54 },
-      hero: { w: 78, h: 91 }
+      hero: { w: 78, h: 91 },
+      xl: { w: 94, h: 110 }
     }[size] || { w: 32, h: 37 };
 
-    const cls = ['bb-crest-svg', `crest-${size}`, o.className || ''].filter(Boolean).join(' ');
+    const cls = ['bb-crest-svg', `crest-${size}`, isWatermark ? 'crest-watermark' : '', o.className || ''].filter(Boolean).join(' ');
     const shieldD = shieldPathFor(meta.id);
     const innerD = innerShieldPathFor(meta.id);
     const ribbonText = escAttr(o.ribbonText || meta.ribbon);
     const ribbonFont = ribbonText.length > 12 ? 7.2 : ribbonText.length > 9 ? 8.2 : 9.4;
 
-    const rivets = size === 'sm' ? '' : `
+    const rivets = (size === 'sm' || size === 'dock' || isWatermark) ? '' : `
       <circle cx="29" cy="28" r="1.5" fill="#fff3cf" opacity="0.65"/>
       <circle cx="91" cy="28" r="1.5" fill="#fff3cf" opacity="0.65"/>
       <circle cx="60" cy="18" r="1.5" fill="#fff3cf" opacity="0.7"/>
@@ -612,14 +615,14 @@
         </clipPath>
       </defs>
       <!-- Outer beveled metallic shield rim -->
-      <path d="${shieldD}" fill="url(#${p}gold)" stroke="#0d0a08" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="${shieldD}" fill="url(#${p}gold)" stroke="${isWatermark ? 'none' : '#0d0a08'}" stroke-width="${isWatermark ? '0' : '2.4'}" stroke-linejoin="round"/>
       <!-- Inner recessed enameled field -->
-      <path d="${innerD}" fill="url(#${p}field)" stroke="#18120c" stroke-width="1.4"/>
+      <path d="${innerD}" fill="url(#${p}field)" stroke="${isWatermark ? 'none' : '#18120c'}" stroke-width="${isWatermark ? '0' : '1.4'}"/>
       <g clip-path="url(#${p}clip)">
-        <circle cx="60" cy="48" r="46" fill="${meta.primary}" opacity="0.16"/>
+        <circle cx="60" cy="48" r="46" fill="${meta.primary}" opacity="${isWatermark ? '0.08' : '0.16'}"/>
         ${chargeArtwork(meta.id, meta, p, showRibbon)}
         <!-- Diagonal metallic specular sheen -->
-        <path d="${innerD}" fill="url(#${p}sheen)"/>
+        ${isWatermark ? '' : `<path d="${innerD}" fill="url(#${p}sheen)"/>`}
       </g>
       ${rivets}
       ${ribbonSvg}

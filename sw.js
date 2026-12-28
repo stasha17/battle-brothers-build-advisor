@@ -1,11 +1,12 @@
 /* Battle Brothers Build Advisor — Service Worker (Instant Cache-First + Background Revalidate) */
-const CACHE_NAME = 'bb-advisor-v11';
+const CACHE_NAME = 'bb-advisor-v14';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './js/data.js',
   './js/crests.js',
+  './js/portraits.js',
   './js/parser.js',
   './js/engine.js',
   './js/app.js',

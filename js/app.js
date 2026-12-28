@@ -66,6 +66,8 @@
     search: '',
     sort: 'order',
     respectPerks: true,
+    showHelmet: true,
+    showFullStats: false,
     waterSkinPreviewIds: {}, // ephemeral broId -> bool (preview permanent injury cured)
     updatedBroIds: {}, // broId -> reason string (e.g. 'LVL UP', 'NEW', '+PP')
     sourceMode: 'auto', // 'auto' | 'deck'
@@ -346,6 +348,10 @@
     clearInterval(state.autoSyncTimer);
     hideOfflineBanner();
     updateSyncBadge(false, '🌐 Web Mode (Paste / Tryout)', 'cached');
+    if (window.BB_PORTRAITS) {
+      window.BB_PORTRAITS.configure({ apiFetch, portraitMode: 'none', portraitsAvailable: false });
+      updatePortraitStatusUI();
+    }
   }
 
   async function loadServerHealth() {
@@ -361,6 +367,15 @@
       state.healthInfo = data;
       if (data && data.quickConnect) {
         saveQuickConnect(data.quickConnect);
+      }
+      if (window.BB_PORTRAITS) {
+        window.BB_PORTRAITS.configure({
+          apiFetch,
+          portraitMode: data && data.portraitMode,
+          portraitsAvailable: !!(data && data.portraitsAvailable)
+        });
+        updatePortraitStatusUI();
+        hydrateVisiblePortraits();
       }
       const urls = Array.isArray(data && data.lanUrls) ? data.lanUrls : [];
       const hideIp = /(?:^|[?&])hideip=1(?:&|$)/i.test(window.location.search || '');
@@ -874,6 +889,135 @@
     });
   }
 
+  function updatePortraitStatusUI() {
+    const btnLbl = $('portraitsBtnLabel');
+    const titleEl = $('portraitStatusTitle');
+    const descEl = $('portraitStatusDesc');
+    const clearBtn = $('btnClearPortraitCache');
+    const localCard = $('portraitLocalLoaderCard');
+    if (!window.BB_PORTRAITS) return;
+    const st = window.BB_PORTRAITS.getStatus();
+    const dump = getActiveDump();
+    const dumpHasSprites = !!(dump && Array.isArray(dump.bros) && dump.bros.some((b) => window.BB_PORTRAITS.hasSprites(b)));
+    if (btnLbl) {
+      btnLbl.textContent = st.ready ? (st.mode === 'pc' ? 'Portraits: PC' : st.mode === 'atlas' ? 'Portraits: Deck' : 'Portraits: Local') : 'Portraits';
+    }
+    if (localCard) {
+      localCard.classList.toggle('hidden', st.mode === 'pc' || st.mode === 'atlas');
+    }
+    if (titleEl && descEl) {
+      if (st.mode === 'pc' || st.mode === 'atlas') {
+        const srvName = st.mode === 'pc' ? 'PC Server' : 'Steam Deck';
+        if (!dumpHasSprites) {
+          titleEl.textContent = `✅ ${srvName} Ready — Waiting for v1.1.1 Roster Dump`;
+          descEl.textContent = `Your ${srvName} is already connected to Battle Brothers data_001.dat — no upload needed! Your current save dump just doesn't have portrait sprite layers yet. Restart Battle Brothers with mod_roster_dump v1.1.1 and press F5 on the world map — real portraits will appear automatically.`;
+        } else if (st.mode === 'pc') {
+          titleEl.textContent = '✅ Real In-Game Portraits Active (PC Server)';
+          descEl.textContent = 'Serving pixel-accurate layered busts straight from your legal Battle Brothers data_001.dat. Cached on disk for instant loading on PC, tablet, and phone.';
+        } else {
+          titleEl.textContent = '✅ Real In-Game Portraits Active (Steam Deck)';
+          descEl.textContent = 'Streaming sprite sheets directly from your Steam Deck Battle Brothers install and compositing busts locally in your browser.';
+        }
+      } else if (st.mode === 'local') {
+        titleEl.textContent = `✅ Real In-Game Portraits Active (Browser Cache · ${st.localSpriteCount} sprites)`;
+        descEl.textContent = 'Extracted 100% locally from your data_001.dat into browser IndexedDB storage. Zero files were uploaded anywhere.';
+      } else {
+        titleEl.textContent = '🛡️ Stylized Fallback Portraits Active';
+        descEl.textContent = 'Connect to your PC/Steam Deck live server or drop your legal data_001.dat below to unlock 1:1 in-game brother busts with live Helmet ON/OFF toggling.';
+      }
+    }
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !st.localCacheReady);
+    }
+  }
+
+  function renderPortraitHtml(bro, tierCss, role, sizeClass) {
+    const cachedUrl = window.BB_PORTRAITS ? window.BB_PORTRAITS.getCachedPortraitUrl(bro, state.showHelmet) : null;
+    const fallback = window.BB_PORTRAITS ? window.BB_PORTRAITS.renderFallbackPortrait(bro, tierCss, role) : '';
+    const hasSp = window.BB_PORTRAITS ? window.BB_PORTRAITS.hasSprites(bro) : false;
+    const cls = `portrait-frame ${sizeClass || ''} ${hasSp ? 'has-sprites' : 'is-fallback'}`;
+    if (cachedUrl) {
+      return `<div class="${cls}" data-portrait-bro="${esc(bro.id)}" data-portrait-role="${esc(role)}" data-portrait-tier="${esc(tierCss)}"><img class="portrait-img" src="${esc(cachedUrl)}" alt="${esc(bro.name)}" draggable="false" /></div>`;
+    }
+    return `<div class="${cls}" data-portrait-bro="${esc(bro.id)}" data-portrait-role="${esc(role)}" data-portrait-tier="${esc(tierCss)}">${fallback}</div>`;
+  }
+
+  function hydrateVisiblePortraits() {
+    if (!window.BB_PORTRAITS) return;
+    const st = window.BB_PORTRAITS.getStatus();
+    if (!st.ready) return;
+    const allBros = getEvaluatedRoster();
+    const broMap = {};
+    allBros.forEach((it) => { broMap[it.bro.id] = it.bro; });
+    document.querySelectorAll('[data-portrait-bro]').forEach((slot) => {
+      const broId = slot.getAttribute('data-portrait-bro');
+      const bro = broMap[broId];
+      if (!bro || !window.BB_PORTRAITS.hasSprites(bro)) return;
+      const expectedHelmet = state.showHelmet;
+      const reqKey = `${broId}:${expectedHelmet ? '1' : '0'}:${st.mode}`;
+      if (slot.dataset.portraitKey === reqKey && slot.querySelector('img.portrait-img')) return;
+      slot.dataset.portraitKey = reqKey;
+      window.BB_PORTRAITS.resolvePortraitUrl(bro, expectedHelmet).then((url) => {
+        if (!url || !slot.isConnected) return;
+        if (slot.dataset.portraitKey !== reqKey) return;
+        const existing = slot.querySelector('img.portrait-img');
+        if (existing) {
+          existing.src = url;
+        } else {
+          slot.innerHTML = `<img class="portrait-img" src="${esc(url)}" alt="${esc(bro.name)}" draggable="false" />`;
+        }
+        slot.classList.add('has-real-img');
+      }).catch(() => {});
+    });
+  }
+
+  function getActiveCrestIdForBuild(build) {
+    if (build && build.credit && build.credit.crestId) return build.credit.crestId;
+    if (build && build.pack === 'ddm') return 'ddm';
+    const mode = getActiveMode();
+    return mode.crestId || 'youtube_meta';
+  }
+
+  function renderMastersDockHtml() {
+    const activeId = resolveModeId(state.buildPack);
+    const modes = (window.BB_DATA && window.BB_DATA.MODES) || [];
+    const crests = window.BB_CRESTS;
+    // Order: featured masters first for rapid switching, then compilations
+    const order = ['ddm', 'slurgi', 'klevinduck', 'feedingfriendly', 'carveahole', 'filthyrobot', 'deducter', 'sins', 'youtube_meta', 'reddit_meta', 'reddit_top', 'reddit_cult', 'all_builds'];
+    const byId = {};
+    modes.forEach((m) => { byId[m.id] = m; });
+    const sorted = order.map((id) => byId[id]).filter(Boolean);
+    modes.forEach((m) => { if (!sorted.some((x) => x.id === m.id)) sorted.push(m); });
+
+    const shortLabels = {
+      ddm: 'DDM',
+      slurgi: 'Slurgi',
+      klevinduck: 'Klevin',
+      feedingfriendly: 'Feeding',
+      carveahole: 'Carve',
+      filthyrobot: 'Filthy',
+      deducter: 'Deducter',
+      sins: 'Sins',
+      youtube_meta: 'YT Meta',
+      reddit_meta: 'r/BB',
+      reddit_top: 'Top',
+      reddit_cult: 'Cult',
+      all_builds: 'All 21'
+    };
+
+    return `<div class="masters-dock" role="tablist" aria-label="Switch Build Master">
+      ${sorted.map((m) => {
+        const isAct = m.id === activeId;
+        const livery = (crests && crests.getCrestMeta(m.crestId).primary) || m.accent || '#e09a3c';
+        const svg = crests ? crests.renderCrest(m.crestId, { size: 'dock', showRibbon: false, label: m.name }) : '';
+        return `<button type="button" class="master-medallion ${isAct ? 'active' : ''}" data-dock-mode="${esc(m.id)}" style="--livery:${esc(livery)}" title="Switch to ${esc(m.name)} (${m.buildIds.length} builds)">
+          <span class="master-medallion-crest">${svg}</span>
+          <span class="master-medallion-lbl">${esc(shortLabels[m.id] || m.shortName || m.name)}</span>
+        </button>`;
+      }).join('')}
+    </div>`;
+  }
+
   function renderRosterList(filtered) {
     const dump = getActiveDump();
     $('rosterCountLabel').textContent = `${filtered.length} Brother${filtered.length === 1 ? '' : 's'}`;
@@ -901,7 +1045,7 @@
         const isSel = bro.id === state.selectedBroId;
         const roleCls = effectiveBuild.build.role === 'Attack' ? 'tag-atk' : 'tag-def';
         const altName = lockedBuildId ? ev.primary.build.shortName : ev.secondary.build.shortName;
-        const altPrefix = lockedBuildId ? '#1 Rec:' : '#2 Alt:';
+        const altPrefix = lockedBuildId ? '#1:' : '#2:';
         const hasPerm = ev.projection.permInjuries.length > 0;
         const sev = ev.projection.worstInjurySeverity;
         const isWS = ev.projection.waterSkinPreview;
@@ -910,39 +1054,46 @@
 
         let injBadge = '';
         if (hasPerm && isWS) {
-          injBadge = '<span class="tag tag-waterskin">🧪 Water Skin</span>';
+          injBadge = '<span class="tag tag-waterskin">🧪 WS</span>';
         } else if (hasPerm) {
           if (sev === 'crippling') injBadge = '<span class="tag tag-crippled">☠ Crippled</span>';
-          else if (sev === 'severe') injBadge = '<span class="tag tag-inj-severe">☠ Perm Inj</span>';
-          else if (sev === 'mild') injBadge = '<span class="tag tag-inj-mild">🩹 Mild Inj</span>';
-          else if (sev === 'beneficial') injBadge = '<span class="tag tag-inj-good">🧠 Brain Dmg</span>';
+          else if (sev === 'severe') injBadge = '<span class="tag tag-inj-severe">☠ Inj</span>';
+          else if (sev === 'mild') injBadge = '<span class="tag tag-inj-mild">🩹 Mild</span>';
+          else if (sev === 'beneficial') injBadge = '<span class="tag tag-inj-good">🧠 Brain</span>';
         }
 
-        return `<div class="bro-card ${isSel ? 'selected' : ''} ${updBadge ? 'updated' : ''}" data-bro-id="${esc(bro.id)}">
-          <div class="bro-card-top">
-            <div>
-              <div class="bro-name">${esc(bro.name)}</div>
-              <div class="bro-sub">Lvl ${bro.level} · ${esc(bro.background)}${bro.perks.length ? ` · ${bro.perks.length} perks` : ''}</div>
+        const portraitHtml = renderPortraitHtml(bro, pot.cssClass, effectiveBuild.build.role, 'portrait-roster');
+
+        return `<div class="bro-card guild-roster-card ${pot.cssClass} ${isSel ? 'selected' : ''} ${updBadge ? 'updated' : ''}" data-bro-id="${esc(bro.id)}">
+          <div class="roster-portrait-wrap ${pot.cssClass}">
+            ${portraitHtml}
+          </div>
+          <div class="roster-card-body">
+            <div class="bro-card-top">
+              <div style="min-width:0; flex:1;">
+                <div class="bro-name">${esc(bro.name)}</div>
+                <div class="bro-sub">Lvl ${bro.level} · ${esc(bro.background)}</div>
+              </div>
+              <span class="tier-badge roster-tier-seal ${pot.cssClass}" title="${esc(pot.label + ' (' + pot.score + ') — ' + pot.headline)}">${pot.tier}</span>
             </div>
-            <div class="bro-badges">
-              <span class="tier-badge ${pot.cssClass}" title="${esc(pot.label + ' (' + pot.score + ') — ' + pot.headline)}">${pot.icon} ${pot.tier}</span>
+            <div class="bro-card-builds">
+              <span class="bro-build-primary">${esc(effectiveBuild.build.shortName)}</span>
+              <span class="tag ${roleCls}" style="font-size:9px; padding:1px 5px;">${effectiveBuild.build.role === 'Attack' ? 'ATK' : 'DEF'}</span>
+            </div>
+            <div class="roster-badges-row">
               ${updBadge ? `<span class="tag tag-updated">${esc(updBadge)}</span>` : ''}
-              ${bro.source === 'manual' ? '<span class="tag tag-manual">Tryout</span>' : ''}
               ${bro.perkPts > 0 ? `<span class="tag tag-pp">${bro.perkPts} PP</span>` : ''}
               ${lockedBuildId ? '<span class="tag tag-lock">Locked</span>' : ''}
+              ${bro.source === 'manual' ? '<span class="tag tag-manual">Tryout</span>' : ''}
               ${injBadge}
-              <span class="tag ${roleCls}">${effectiveBuild.build.role}</span>
+              <span class="roster-mini-alt" title="Alternative build">${altPrefix} ${esc(altName)}</span>
             </div>
-          </div>
-          <div class="bro-card-builds">
-            <span class="bro-build-primary">${esc(effectiveBuild.build.shortName)}</span>
-            <span class="bro-build-alt">${altPrefix} ${esc(altName)}</span>
-          </div>
-          <div class="bro-mini-stats">
-            <div class="mini-stat"><span>MA</span><b>${fmtNum(s.matk.projected)}</b></div>
-            <div class="mini-stat"><span>MD</span><b>${fmtNum(s.mdef.projected)}</b></div>
-            <div class="mini-stat"><span>RA</span><b>${fmtNum(s.ratk.projected)}</b></div>
-            <div class="mini-stat"><span>IN</span><b>${fmtNum(s.init.projected)}</b></div>
+            <div class="bro-mini-stats">
+              <div class="mini-stat"><span>MA</span><b>${fmtNum(s.matk.projected)}</b></div>
+              <div class="mini-stat"><span>MD</span><b>${fmtNum(s.mdef.projected)}</b></div>
+              <div class="mini-stat"><span>RA</span><b>${fmtNum(s.ratk.projected)}</b></div>
+              <div class="mini-stat"><span>IN</span><b>${fmtNum(s.init.projected)}</b></div>
+            </div>
           </div>
         </div>`;
       })
@@ -957,6 +1108,8 @@
         renderAll();
       });
     });
+
+    hydrateVisiblePortraits();
   }
 
   function fitClass(tier) {
@@ -1080,7 +1233,7 @@
     const expectedSpentPerks = Math.max(0, (bro.level || 1) - 1 - (bro.perkPts || 0));
     const missingPerkCount = (bro.source !== 'manual') ? Math.max(0, expectedSpentPerks - bro.perks.length) : 0;
     const missingPerksBannerHtml = missingPerkCount > 0
-      ? `<div class="missing-perks-banner">⚠ <strong>${missingPerkCount} spent perk${missingPerkCount === 1 ? '' : 's'} missing from <code>log.html</code></strong> (${bro.perks.length} exported vs ${expectedSpentPerks} spent at Lvl ${bro.level}${bro.perkPts ? `, ${bro.perkPts} unspent` : ''}). Restart Battle Brothers with updated <strong>mod_roster_dump v1.0.1</strong> and press <code>F5</code> to export hidden perks like <em>Fast Adaptation</em>, <em>Quick Hands</em>, and <em>Bags &amp; Belts</em>.</div>`
+      ? `<div class="missing-perks-banner">⚠ <strong>${missingPerkCount} spent perk${missingPerkCount === 1 ? '' : 's'} missing from <code>log.html</code></strong> (${bro.perks.length} exported vs ${expectedSpentPerks} spent at Lvl ${bro.level}${bro.perkPts ? `, ${bro.perkPts} unspent` : ''}). Restart Battle Brothers with updated <strong>mod_roster_dump v1.1.1</strong> and press <code>F5</code> to export hidden perks and real bro portraits.</div>`
       : '';
 
     // Section 2 picked-perk pills (red-hazed if off-plan for active build)
@@ -1090,6 +1243,33 @@
           return `<span class="callout-perk-pill ${isOff ? 'offplan' : ''}" title="${isOff ? 'Chosen in-game, off-plan / not optimal for ' + esc(activeBuild.shortName) : 'Matches ' + esc(activeBuild.shortName) + ' plan'}">${isOff ? '⚠ ' : '✓ '}${esc(p)}</span>`;
         }).join('')}</div>`
       : 'None yet';
+
+    // Connected Horizontal Perk Progression Timeline (Concept 3)
+    const timelineNodes = [];
+    plan.offPlanPerks.forEach((op) => {
+      timelineNodes.push(`<div class="tl-node offplan" title="${esc('Off-plan perk picked: ' + op)}">
+        <div class="tl-dot">⚠</div>
+        <div class="tl-lvl">OFF-PLAN</div>
+        <div class="tl-name">${esc(op)}</div>
+        <div class="tl-tag">NOT OPTIMAL</div>
+      </div>`);
+    });
+    plan.slots.forEach((sl) => {
+      const cls = sl.status === 'picked' ? 'picked' : sl.status === 'next' ? 'next' : 'plan';
+      const dotIcon = sl.status === 'picked' ? '✓' : sl.status === 'next' ? '★' : sl.level;
+      const lbl = sl.status === 'picked' ? (sl.matchedPerk || sl.primary) : sl.primary;
+      const statusTxt = sl.status === 'picked' ? 'PICKED' : sl.status === 'next' ? (bro.perkPts > 0 ? 'PICK NOW' : 'NEXT') : 'PLAN';
+      timelineNodes.push(`<div class="tl-node ${cls}" title="${esc('Lvl ' + sl.level + ': ' + lbl + ' — ' + sl.note)}">
+        <div class="tl-dot">${dotIcon}</div>
+        <div class="tl-lvl">LVL ${sl.level}</div>
+        <div class="tl-name">${esc(lbl)}</div>
+        <div class="tl-tag">${statusTxt}</div>
+      </div>`);
+    });
+    const perkTimelineHtml = `<div class="perk-timeline-strip">
+      <div class="perk-timeline-label">Perk Progression<br/><span>Timeline</span></div>
+      <div class="perk-timeline-track">${timelineNodes.join('')}</div>
+    </div>`;
 
     // Perk timeline rows (high-visibility Picked vs Not-Picked alternates)
     const perkRowsHtml = offplanTopRowsHtml + plan.slots.map((sl) => {
@@ -1145,99 +1325,220 @@
         .map((inj) => `<strong>${esc(inj.name)}</strong> (${esc(inj.effect)}) — ${esc(inj.verdict || '')}`)
         .join('<br/>');
       verdictBannerHtml = `<div class="injury-verdict-banner ${sev}">
-        <div style="flex:1; min-width:220px;">
+        <div style="flex:1; min-width:200px;">
           <div class="verdict-title">${titlePrefix}</div>
           <div class="verdict-text">${detailLines}</div>
         </div>
         <button id="btnToggleWaterSkin" class="btn btn-sm ${isWS ? 'btn-amber' : 'btn-ghost'}">
-          ${isWS ? '↩ Show Actual (Injured)' : '🧪 Preview w/ Water Skin'}
+          ${isWS ? '↩ Show Actual' : '🧪 Water Skin'}
         </button>
       </div>`;
     }
 
+    // Concept 3 Hero Card: Compact 2-Column Level 11 Projected Stats Ledger
+    const ledgerOrder = ['matk', 'hp', 'mdef', 'fat', 'init', 'res', 'ratk', 'rdef'];
+    const ledgerHtml = ledgerOrder.map((k) => {
+      const st = proj.stats[k];
+      const pctBadge = st.injuryPct !== 0
+        ? `<span class="${st.injuryPct > 0 ? 'inj-pct-pos' : 'inj-pct-neg'}" style="font-size:9.5px; margin-left:2px;">${st.injuryPct > 0 ? '+' : ''}${st.injuryPct}%</span>`
+        : '';
+      return `<div class="ledger-cell" title="${esc(st.label)}: Base ${st.base}, Trait ${st.traitMod >= 0 ? '+' : ''}${st.traitMod}, ${st.stars}★, L11 Proj ${fmtNum(st.projected)} (${fmtNum(st.withGifted)} w/ Gifted)">
+        <span class="ledger-lbl">${esc(st.label)}</span>
+        <span class="ledger-stars">${renderStars(st.stars)}</span>
+        <span class="ledger-val">${fmtNum(st.projected)}${pctBadge}</span>
+      </div>`;
+    }).join('');
+
+    // Concept 3 Verdict Stage: #1 Crowned Contract + #2 Alternative Stamped Mini-Contract
+    const viewingResult = activeResult;
+    const secondaryResult = (activeBuild.id === ev.primary.build.id) ? ev.secondary : ev.primary;
+    const viewingIsPrimary = activeBuild.id === ev.primary.build.id;
+    const vBuild = viewingResult.build;
+    const vCredit = vBuild.credit || { label: vBuild.source || 'Daddy Dont Miss', crestId: getActiveCrestIdForBuild(vBuild), url: '' };
+    const vCrestId = vCredit.crestId || getActiveCrestIdForBuild(vBuild);
+    const vLivery = (window.BB_CRESTS && window.BB_CRESTS.getCrestMeta(vCrestId).primary) || '#e09a3c';
+    const vHeroCrest = window.BB_CRESTS ? window.BB_CRESTS.renderCrest(vCrestId, { size: 'xl', showRibbon: true, label: vCredit.label }) : '';
+    const vWatermark = window.BB_CRESTS ? window.BB_CRESTS.renderCrest(vCrestId, { size: 'xl', showRibbon: false, watermark: true, label: vCredit.label }) : '';
+    const vIsLocked = lockedBuildId === vBuild.id;
+    const vRankBadge = vIsLocked ? '★ LOCKED PLAN' : (viewingIsPrimary ? '#1 BEST BUILD' : '#2 ALTERNATIVE');
+    const vChecksHtml = viewingResult.checks.map((c) => {
+      const icon = c.status === 'pass' ? '✓' : c.status === 'warn' ? '~' : '✗';
+      return `<div class="verdict-check ${c.status}">
+        <span class="verdict-check-icon">${icon}</span>
+        <span><strong>${esc(c.label)}:</strong> ${esc(c.detail)}</span>
+      </div>`;
+    }).join('');
+    const vNotesHtml = viewingResult.notes.length
+      ? `<ul class="verdict-notes">${viewingResult.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`
+      : '';
+
+    const sBuild = secondaryResult.build;
+    const sCredit = sBuild.credit || { label: sBuild.source || 'Daddy Dont Miss', crestId: getActiveCrestIdForBuild(sBuild), url: '' };
+    const sCrestId = sCredit.crestId || getActiveCrestIdForBuild(sBuild);
+    const sLivery = (window.BB_CRESTS && window.BB_CRESTS.getCrestMeta(sCrestId).primary) || '#e09a3c';
+    const sCrestSvg = window.BB_CRESTS ? window.BB_CRESTS.renderCrest(sCrestId, { size: 'lg', showRibbon: true, label: sCredit.label }) : '';
+    const sIsLocked = lockedBuildId === sBuild.id;
+    const sLabel = viewingIsPrimary ? '#2 Alternative' : '#1 Top Rec';
+
+    const broHasHelmet = window.BB_PORTRAITS && window.BB_PORTRAITS.hasHelmet(bro);
+    const broHasSprites = window.BB_PORTRAITS && window.BB_PORTRAITS.hasSprites(bro);
+    const heroPortraitHtml = renderPortraitHtml(bro, pot.cssClass, activeBuild.role, 'portrait-hero');
+
+    const activePortraitStatus = window.BB_PORTRAITS ? window.BB_PORTRAITS.getStatus() : { ready: false };
+    let portraitHelperHint = '';
+    if (!broHasSprites && bro.source !== 'manual') {
+      portraitHelperHint = activePortraitStatus.ready
+        ? `<button type="button" class="portrait-hint-btn" id="btnHeroPortraitHint" title="Restart Battle Brothers with mod_roster_dump v1.1.1 and press F5 to pull real portraits automatically">🔄 Press F5 in Game (v1.1.1)</button>`
+        : `<button type="button" class="portrait-hint-btn" id="btnHeroPortraitHint" title="Load your Battle Brothers data_001.dat to see this bro's real face">🪖 Load data_001.dat</button>`;
+    } else if (broHasSprites && !activePortraitStatus.ready) {
+      portraitHelperHint = `<button type="button" class="portrait-hint-btn" id="btnHeroPortraitHint" title="Load your Battle Brothers data_001.dat to see this bro's real face">🪖 Load data_001.dat</button>`;
+    }
+
     pane.innerHTML = `
-      <!-- Bro Header -->
-      <div class="detail-header">
-        <div class="detail-title">
-          <h2>
-            ${esc(bro.name)}
-            <span class="tier-badge ${pot.cssClass}" style="font-size:11.5px; padding:2px 8px;">${pot.icon} ${esc(pot.label)} (${pot.score})</span>
-            ${bro.perkPts > 0 ? `<span class="tag tag-pp">${bro.perkPts} Unspent Perk Pt${bro.perkPts > 1 ? 's' : ''}</span>` : ''}
-            ${bro.source === 'manual' ? '<span class="tag tag-manual">Manual Tryout</span>' : ''}
-          </h2>
-          <div class="detail-meta">
-            <span><strong>Level ${bro.level}</strong> (${proj.remainingLevels} levels to 11)</span>
-            <span>·</span>
-            <span>Background: <strong>${esc(bro.background)}</strong></span>
-            ${bro.moodCheck ? `<span>·</span><span>Mood: ${esc(bro.moodCheck.label)}</span>` : ''}
-            ${proj.likelyWearingShield ? `<span>·</span><span>🛡 Shield equipped (+${proj.equippedMDefBonus} MDef)</span>` : ''}
+      <!-- CONCEPT 3: THE MERCENARY GUILD HALL — HERO SPLIT -->
+      <div class="guild-hero-grid">
+        <!-- LEFT: COLLECTIBLE TIER MERCENARY CARD -->
+        <article class="hero-bro-card ${pot.cssClass}">
+          <div class="hero-tier-crown ${pot.cssClass}">
+            <span class="hero-tier-crown-sub">TIER</span>
+            <span class="hero-tier-crown-letter">${pot.tier}</span>
           </div>
-          <div class="potential-strip ${pot.cssClass}">
-            <strong>Potential Ceiling:</strong> ${esc(pot.headline)}
+
+          <div class="hero-bro-header">
+            <h2 class="hero-bro-name">${esc(bro.name)}</h2>
+            <div class="hero-bro-meta">
+              <span>Lvl <strong>${bro.level}</strong></span>
+              <span>·</span>
+              <span>${esc(bro.background)}</span>
+              ${proj.likelyWearingShield ? `<span>· 🛡 +${proj.equippedMDefBonus}</span>` : ''}
+            </div>
+            <div class="hero-bro-badges">
+              <span class="tag ${isRoleAtk ? 'tag-atk' : 'tag-def'}">${isRoleAtk ? '⚔ ATTACK' : '🛡 DEFENSE'}</span>
+              <span class="tier-badge ${pot.cssClass}">${pot.icon} ${esc(pot.label)} · ${pot.score}</span>
+              ${bro.perkPts > 0 ? `<span class="tag tag-pp">${bro.perkPts} PP</span>` : ''}
+              ${bro.source === 'manual' ? '<span class="tag tag-manual">Tryout</span>' : ''}
+            </div>
           </div>
+
+          <!-- TORCHLIT PORTRAIT STAGE -->
+          <div class="hero-portrait-stage ${pot.cssClass}">
+            <div class="stage-torch stage-torch-left" aria-hidden="true"></div>
+            <div class="stage-torch stage-torch-right" aria-hidden="true"></div>
+            ${heroPortraitHtml}
+            <div class="hero-portrait-controls">
+              ${broHasSprites
+                ? `<button type="button" id="btnToggleHelmet" class="btn-helmet-toggle ${state.showHelmet ? 'helm-on' : 'helm-off'}" title="${broHasHelmet ? 'Toggle helmet on/off to see face, hair, beard & scars' : 'Bro has no helmet equipped'}">
+                    ${state.showHelmet ? '🪖 Helmet: ON' : '🧑 Helmet: OFF'}
+                  </button>`
+                : portraitHelperHint}
+              ${broHasSprites && !activePortraitStatus.ready ? portraitHelperHint : ''}
+            </div>
+          </div>
+
+          <div class="hero-traits-row">
+            ${traitChips.length || injuryChips.length ? traitChips.concat(injuryChips).join('') : '<span class="muted" style="font-size:11px;">No traits listed</span>'}
+          </div>
+
+          <div class="potential-strip ${pot.cssClass}" style="margin-top:6px; width:100%; justify-content:center; text-align:center;">
+            <strong>Ceiling:</strong> ${esc(pot.headline)}
+          </div>
+
           ${verdictBannerHtml}
-          <div class="trait-strip">
-            ${traitChips.length || injuryChips.length ? traitChips.concat(injuryChips).join('') : '<span class="muted" style="font-size:11.5px;">No traits listed</span>'}
+
+          <!-- COMPACT 2-COLUMN LEVEL 11 STAT LEDGER -->
+          <div class="hero-stats-ledger">
+            <div class="ledger-title">Level 11 Projected Stats <span>(Before Gifted)</span></div>
+            <div class="ledger-grid">${ledgerHtml}</div>
           </div>
-        </div>
-        <div class="detail-actions">
-          <button id="btnCopyReport" class="btn btn-amber">📋 Copy Build Report</button>
-          ${bro.source === 'manual' ? '<button id="btnDeleteManual" class="btn btn-danger">🗑 Delete Tryout</button>' : ''}
+
+          <div class="hero-card-footer-actions">
+            <button id="btnCopyReport" class="btn btn-sm btn-amber" style="flex:1; justify-content:center;">📋 Copy Build Report</button>
+            ${bro.source === 'manual' ? '<button id="btnDeleteManual" class="btn btn-sm btn-danger">🗑 Delete</button>' : ''}
+          </div>
+        </article>
+
+        <!-- RIGHT: BUILD MASTER'S OFFICIAL VERDICT STAGE -->
+        <div class="verdict-stage">
+          <!-- #1 CROWNED VERDICT CONTRACT -->
+          <div class="verdict-contract" style="--livery:${esc(vLivery)}">
+            <div class="verdict-crown-crest" title="Build Guide Credit: ${esc(vCredit.label)}">
+              ${vHeroCrest}
+            </div>
+            <div class="verdict-watermark" aria-hidden="true">${vWatermark}</div>
+            <div class="verdict-wax-seal" aria-hidden="true"></div>
+
+            <div class="verdict-inner">
+              <div class="verdict-rank-row">
+                <span class="verdict-rank-pill ${vIsLocked ? 'locked' : viewingIsPrimary ? 'primary' : 'alt'}">${vRankBadge}</span>
+                <span class="fit-pill ${fitClass(viewingResult.fitTier)}">${esc(viewingResult.fitTier)} · ${viewingResult.score}</span>
+              </div>
+
+              <h3 class="verdict-build-title">${esc(vBuild.name)}</h3>
+              <div class="verdict-credit-line">
+                <span>Crafted by <strong>${esc(vCredit.label)}</strong></span>
+                <span class="verdict-dot">·</span>
+                <span class="verdict-role-inline ${isRoleAtk ? 'atk' : 'def'}">${isRoleAtk ? '⚔ Attack Role' : '🛡 Defense Role'}</span>
+              </div>
+              <p class="verdict-tagline">${esc(vBuild.tagline)}</p>
+              <div class="verdict-golden-rule"><strong>Golden Rule:</strong> ${esc(vBuild.goldenRule)}</div>
+
+              <div class="verdict-checks">${vChecksHtml}</div>
+              ${vNotesHtml}
+
+              <div class="verdict-actions">
+                ${vCredit.url
+                  ? `<a class="btn btn-verdict-guide" href="${esc(vCredit.url)}" target="_blank" rel="noopener" data-credit-link="1">Watch / Read ${esc(vCredit.label)} Guide ↗</a>`
+                  : `<button type="button" class="btn btn-verdict-guide" id="btnOpenMastersFromVerdict">Explore Build Masters Gallery</button>`}
+                <button class="btn ${vIsLocked ? 'btn-verdict-locked' : 'btn-amber'}" data-lock-build="${vBuild.id}">
+                  ${vIsLocked ? '✓ Locked (Unlock)' : '🔒 Lock This Build'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- #2 ALTERNATIVE STAMPED MINI-CONTRACT -->
+          <div class="verdict-alt-banner" data-select-build="${sBuild.id}" style="--livery:${esc(sLivery)}" title="Click to preview ${esc(sBuild.name)}">
+            <div class="alt-banner-crest">${sCrestSvg}</div>
+            <div class="alt-banner-body">
+              <div class="alt-banner-title">
+                <span class="alt-banner-kicker">${sLabel}</span>
+                <strong>${esc(sBuild.name)}</strong>
+                ${sIsLocked ? '<span class="tag tag-lock">Locked</span>' : ''}
+              </div>
+              <div class="alt-banner-sub">Credit: ${esc(sCredit.label)} · ${esc(sBuild.role)} · <span class="fit-pill ${fitClass(secondaryResult.fitTier)}" style="padding:1px 6px; font-size:10px;">${esc(secondaryResult.fitTier)} · ${secondaryResult.score}</span></div>
+            </div>
+            <div class="alt-banner-actions">
+              <button class="btn btn-sm ${sIsLocked ? 'btn-ghost' : 'btn-amber'}" data-lock-build="${sBuild.id}">${sIsLocked ? 'Unlock' : 'Lock'}</button>
+              <button id="btnToggleCompare" class="btn btn-sm btn-ghost">${state.showCompareAll ? `Hide ${totalBuilds}` : `All ${totalBuilds} ▾`}</button>
+            </div>
+          </div>
+
+          <div class="compare-drawer">${compareHtml}</div>
+
+          <!-- ONE-TAP BUILD MASTER MEDALLION DOCK -->
+          <div class="masters-dock-wrap">
+            <div class="masters-dock-header">
+              <span>⚡ One-Tap Build Master Switcher</span>
+              <span class="muted" style="font-size:10.5px;">Active: <strong>${esc(getActiveMode().name)}</strong> (${totalBuilds} builds)</span>
+            </div>
+            ${renderMastersDockHtml()}
+          </div>
         </div>
       </div>
 
-      <!-- 1. PRIMARY ROLE -->
-      <div class="section-card">
-        <div class="section-header">
-          <h3 class="section-title"><span class="step-num">1</span> Primary Role</h3>
-          ${activeBuild.id !== ev.primary.build.id ? `<span class="muted" style="font-size:11.5px;">Viewing override/alt: <strong>${esc(activeBuild.name)}</strong></span>` : ''}
-        </div>
-        <div class="role-banner ${isRoleAtk ? 'atk' : 'def'}">
-          <div class="role-icon">${isRoleAtk ? '⚔' : '🛡'}</div>
-          <div>
-            <div class="role-label">${isRoleAtk ? 'ATTACK (Offense)' : 'DEFENSE'}</div>
-            <div class="role-rule">Golden Rule: ${esc(activeBuild.goldenRule)}</div>
-            <div class="role-reason">${esc(ev.roleRationale)}</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 2. LEVEL 11 STAT PROJECTION (BEFORE GIFTED) -->
-      <div class="section-card">
-        <div class="section-header">
-          <h3 class="section-title"><span class="step-num">2</span> Level 11 Stat Projection (Before Gifted)</h3>
-          <span class="muted" style="font-size:11px;">Remaining levels: ${proj.remainingLevels} · ${proj.hasGifted ? 'Gifted already included in base stats' : 'Before Gifted (+3 MA/MD, +4 HP/Fat/Res/RA, +5 Init)'}</span>
-        </div>
-        <div class="table-wrap">
-          <table class="proj-table">
-            <thead>
-              <tr>
-                <th>Stat</th>
-                <th class="num">Base</th>
-                <th class="num">Trait</th>
-                <th class="num">Eff. Naked</th>
-                <th class="num">Equipped</th>
-                <th style="text-align:center;">Stars</th>
-                <th class="num">Rem. Gain</th>
-                <th class="num">Proj. L11</th>
-                <th class="num">w/ Gifted</th>
-              </tr>
-            </thead>
-            <tbody>${statRows}</tbody>
-          </table>
-        </div>
-
-        <div class="proj-callouts">
+      <!-- QUICK STAT CALLOUTS & COLLAPSIBLE FULL 9-COLUMN TABLE -->
+      <div class="section-card guild-stats-drawer-card">
+        <div class="proj-callouts" style="margin-top:0;">
           <div class="callout-box">
-            <div class="callout-label">Gear Fatigue Penalty (Current)</div>
+            <div class="callout-label">Gear Fatigue Penalty</div>
             <div class="callout-val">-${proj.gearFatPenalty} Fat${proj.flags.hasStrong ? ` (Strong ignores 10 Init!)` : ''}</div>
           </div>
           <div class="callout-box">
-            <div class="callout-label">Est. Qatal Free Init (Post-Gear)</div>
+            <div class="callout-label">Est. Qatal Free Init</div>
             <div class="callout-val" style="color:${proj.estimatedFreeInitQatal >= 140 ? '#8ee3a7' : proj.estimatedFreeInitQatal >= 132 ? '#f5b95b' : 'var(--text-main)'}">${fmtNum(proj.estimatedFreeInitQatal)} <span class="muted" style="font-weight:400;">(target 140+)</span></div>
           </div>
           <div class="callout-box">
-            <div class="callout-label">Realistic HP w/ 3 Rolls + Colossus</div>
+            <div class="callout-label">HP w/ 3 Rolls + Colossus</div>
             <div class="callout-val">${proj.estHpWith3Rolls} → <strong>${proj.estHpWithColossus} HP</strong></div>
           </div>
           <div class="callout-box">
@@ -1246,27 +1547,44 @@
           </div>
         </div>
 
-        ${proj.traitImpacts.length ? `<div class="trait-impacts">
-          ${proj.traitImpacts.map((ti) => `<div class="impact-row ${ti.trait.polarity}">
-            <strong>${esc(ti.trait.name)}</strong>${ti.modText ? ` (${esc(ti.modText)})` : ''}: ${esc(ti.buildNote || ti.trait.summary)}
-          </div>`).join('')}
-        </div>` : ''}
+        <div class="stats-drawer-toggle-row">
+          <span class="muted" style="font-size:11.5px;"><strong>Role Rationale:</strong> ${esc(ev.roleRationale)}</span>
+          <button id="btnToggleFullStats" type="button" class="btn btn-sm btn-ghost">
+            ${state.showFullStats ? '▲ Hide Full Stat Table' : '▼ Full 9-Column Stat Table &amp; Trait Math'}
+          </button>
+        </div>
+
+        ${state.showFullStats ? `
+          <div class="table-wrap" style="margin-top:10px;">
+            <table class="proj-table">
+              <thead>
+                <tr>
+                  <th>Stat</th>
+                  <th class="num">Base</th>
+                  <th class="num">Trait</th>
+                  <th class="num">Eff. Naked</th>
+                  <th class="num">Equipped</th>
+                  <th style="text-align:center;">Stars</th>
+                  <th class="num">Rem. Gain</th>
+                  <th class="num">Proj. L11</th>
+                  <th class="num">w/ Gifted</th>
+                </tr>
+              </thead>
+              <tbody>${statRows}</tbody>
+            </table>
+          </div>
+          ${proj.traitImpacts.length ? `<div class="trait-impacts">
+            ${proj.traitImpacts.map((ti) => `<div class="impact-row ${ti.trait.polarity}">
+              <strong>${esc(ti.trait.name)}</strong>${ti.modText ? ` (${esc(ti.modText)})` : ''}: ${esc(ti.buildNote || ti.trait.summary)}
+            </div>`).join('')}
+          </div>` : ''}
+        ` : ''}
       </div>
 
-      <!-- 3. RECOMMENDED BUILD ARCHETYPE -->
-      <div class="section-card">
-        <div class="section-header">
-          <h3 class="section-title"><span class="step-num">3</span> Recommended Build Archetype</h3>
-          <button id="btnToggleCompare" class="btn btn-sm btn-ghost">${state.showCompareAll ? `Hide All ${totalBuilds} Builds` : `Compare All ${totalBuilds} Builds`}</button>
-        </div>
-        <div class="build-cards-grid">
-          ${renderBuildCard(ev.primary, 1)}
-          ${renderBuildCard(ev.secondary, 2)}
-        </div>
-        <div class="compare-drawer">${compareHtml}</div>
-      </div>
+      <!-- CONNECTED PERK PROGRESSION TIMELINE (CONCEPT 3) -->
+      ${perkTimelineHtml}
 
-      <!-- 4. PERK PROGRESSION & STAT LEVELING -->
+      <!-- DETAILED PERK PROGRESSION & STAT LEVELING -->
       <div class="section-card">
         <div class="section-header">
           <h3 class="section-title"><span class="step-num">4</span> Perk Progression &amp; Stat Leveling — ${esc(activeBuild.name)}</h3>
@@ -1316,7 +1634,7 @@
     // Wire detail events
     pane.querySelectorAll('[data-select-build]').forEach((el) => {
       el.addEventListener('click', (e) => {
-        if (e.target.closest('[data-lock-build]') || e.target.closest('[data-credit-link]')) return;
+        if (e.target.closest('[data-lock-build]') || e.target.closest('[data-credit-link]') || e.target.closest('#btnToggleCompare')) return;
         state.previewBuildId = el.getAttribute('data-select-build');
         renderDetailPane(evaluated);
       });
@@ -1339,9 +1657,58 @@
       });
     });
 
+    pane.querySelectorAll('[data-dock-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = resolveModeId(btn.getAttribute('data-dock-mode'));
+        if (state.buildPack === nextMode) return;
+        state.buildPack = nextMode;
+        state.buildFilter = null;
+        state.previewBuildId = null;
+        const ps = $('packSelect');
+        if (ps) ps.value = nextMode;
+        saveState();
+        renderAll();
+        const m = getActiveMode();
+        showToast(`Switched to ${m.name} (${m.buildIds.length} builds)`);
+      });
+    });
+
+    const helmBtn = $('btnToggleHelmet');
+    if (helmBtn) {
+      helmBtn.addEventListener('click', () => {
+        state.showHelmet = !state.showHelmet;
+        helmBtn.textContent = state.showHelmet ? '🪖 Helmet: ON' : '🧑 Helmet: OFF';
+        helmBtn.classList.toggle('helm-on', state.showHelmet);
+        helmBtn.classList.toggle('helm-off', !state.showHelmet);
+        hydrateVisiblePortraits();
+      });
+    }
+
+    const hintBtn = $('btnHeroPortraitHint');
+    if (hintBtn) {
+      hintBtn.addEventListener('click', () => {
+        updatePortraitStatusUI();
+        openModal('modalPortraits');
+      });
+    }
+
+    const mastersVerdictBtn = $('btnOpenMastersFromVerdict');
+    if (mastersVerdictBtn) {
+      mastersVerdictBtn.addEventListener('click', () => openGuideToTab('masters'));
+    }
+
+    const fullStatsBtn = $('btnToggleFullStats');
+    if (fullStatsBtn) {
+      fullStatsBtn.addEventListener('click', () => {
+        state.showFullStats = !state.showFullStats;
+        renderDetailPane(evaluated);
+      });
+    }
+
     const toggleCmp = $('btnToggleCompare');
     if (toggleCmp) {
-      toggleCmp.addEventListener('click', () => {
+      toggleCmp.addEventListener('click', (e) => {
+        e.stopPropagation();
         state.showCompareAll = !state.showCompareAll;
         renderDetailPane(evaluated);
       });
@@ -1392,6 +1759,8 @@
         saveState();
       });
     }
+
+    hydrateVisiblePortraits();
   }
 
   function renderAll() {
@@ -1734,6 +2103,58 @@
       openGuideToTab('masters');
     });
 
+    // Real Portraits modal & local data_001.dat loader (GitHub Pages / offline)
+    const btnPortraits = $('btnPortraits');
+    if (btnPortraits) {
+      btnPortraits.addEventListener('click', () => {
+        updatePortraitStatusUI();
+        openModal('modalPortraits');
+      });
+    }
+    const handleDatFile = async (file) => {
+      if (!file || !window.BB_PORTRAITS) return;
+      const pWrap = $('datProgressWrap');
+      const pBar = $('datProgressBar');
+      const pTxt = $('datProgressText');
+      if (pWrap) pWrap.classList.remove('hidden');
+      try {
+        const res = await window.BB_PORTRAITS.importDatFile(file, (pct, msg) => {
+          if (pBar) pBar.style.width = `${pct}%`;
+          if (pTxt) pTxt.textContent = msg;
+        });
+        updatePortraitStatusUI();
+        renderAll();
+        showToast(`Loaded ${res.spriteCount} real Battle Brothers sprites locally!`);
+      } catch (err) {
+        if (pTxt) pTxt.textContent = `Error: ${err.message || err}`;
+        showToast(`Portrait import failed: ${err.message || err}`);
+      }
+    };
+    const datInp = $('datFileInput');
+    if (datInp) {
+      datInp.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) handleDatFile(e.target.files[0]);
+      });
+    }
+    const datDz = $('datDropZone');
+    if (datDz) {
+      ['dragenter', 'dragover'].forEach((ev) => datDz.addEventListener(ev, (e) => { e.preventDefault(); datDz.classList.add('dragover'); }));
+      ['dragleave', 'drop'].forEach((ev) => datDz.addEventListener(ev, (e) => { e.preventDefault(); datDz.classList.remove('dragover'); }));
+      datDz.addEventListener('drop', (e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) handleDatFile(e.dataTransfer.files[0]);
+      });
+    }
+    const btnClearPortraits = $('btnClearPortraitCache');
+    if (btnClearPortraits) {
+      btnClearPortraits.addEventListener('click', async () => {
+        if (!window.BB_PORTRAITS) return;
+        await window.BB_PORTRAITS.clearLocalCache();
+        updatePortraitStatusUI();
+        renderAll();
+        showToast('Cleared cached browser portraits');
+      });
+    }
+
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close')));
     });
@@ -1963,6 +2384,14 @@
     window.addEventListener('online', () => {
       syncFromServer(true);
     });
+
+    // Initialize local IndexedDB portrait cache immediately (for GitHub Pages / offline)
+    if (window.BB_PORTRAITS) {
+      window.BB_PORTRAITS.initLocalCache().then((found) => {
+        updatePortraitStatusUI();
+        if (found) hydrateVisiblePortraits();
+      }).catch(() => {});
+    }
 
     // Show cached roster instantaneously before first network response completes
     if (restoreCachedDumps()) {
