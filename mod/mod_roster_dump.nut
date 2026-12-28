@@ -6,8 +6,10 @@
 // Battle Brothers Build Advisor can render 1:1 in-game portraits with a live Helmet ON/OFF toggle.
 // v1.1.1: Removes Squirrel `in` checks on Sqrat-bound C++ entity/sprite objects (which returned false
 // and caused `Sprites = None` in v1.1.0); calls methods/properties directly inside try/catch.
+// v1.1.2: Exports mercenary company name (`Company: ...`) and campaign origin (`Origin: ...`)
+// via `::World.Assets.getName()` / `::World.Assets.getOrigin().getName()` (Sqrat-safe try/catch).
 
-local mod = ::Hooks.register("mod_roster_dump", "1.1.1", "Roster Log Exporter");
+local mod = ::Hooks.register("mod_roster_dump", "1.1.2", "Roster Log Exporter");
 
 ::RosterDump_Join <- function(_arr, _sep)
 {
@@ -187,7 +189,17 @@ local mod = ::Hooks.register("mod_roster_dump", "1.1.1", "Roster Log Exporter");
 
         local roster = ::World.getPlayerRoster().getAll();
         local day = ::World.getTime().Days;
+        local companyName = "";
+        local originName = "";
+        try { companyName = ::World.Assets.getName(); } catch (cnErr) { companyName = ""; }
+        try {
+            local org = ::World.Assets.getOrigin();
+            if (org != null) originName = org.getName();
+        } catch (orErr) { originName = ""; }
+
         local out = "\n=== ROSTER_DUMP_START (Day " + day + ", Bros: " + roster.len() + ") ===\n";
+        if (companyName != null && companyName != "") out += "Company: " + companyName + "\n";
+        if (originName != null && originName != "") out += "Origin: " + originName + "\n";
         out += "Name | Lvl | PerkPts | Background | Mood | Base(Curr) HP(*) | Fat(*) | Res(*) | Init(*) | MAtk(*) | RAtk(*) | MDef(*) | RDef(*) | Traits | Perks | Sprites\n";
 
         foreach (bro in roster)

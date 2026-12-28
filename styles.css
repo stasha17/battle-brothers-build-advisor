@@ -3779,6 +3779,184 @@ html[data-skin="parchment"] .tl-node.picked .tl-tag { color: #16542b; }
 html[data-skin="parchment"] .tl-node.next .tl-tag { color: #7a4c00; }
 html[data-skin="parchment"] .tl-node.offplan .tl-tag { color: #8f1d16; }
 
+/* =====================================================================
+   MERCENARY COMPANY LOGO NAMEPLATE (OFFICIAL BATTLE BROTHERS LOGO STYLE)
+   ===================================================================== */
+.topbar-brand-group {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.company-plaque {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.company-plaque.hidden {
+  display: none;
+}
+
+.company-divider {
+  width: 2px;
+  height: 44px;
+  background: linear-gradient(180deg, transparent 0%, rgba(224, 154, 60, 0.72) 50%, transparent 100%);
+  position: relative;
+  flex-shrink: 0;
+}
+.company-divider::after {
+  content: '◆';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 9px;
+  color: var(--amber-bright);
+  text-shadow: 0 0 8px rgba(245, 185, 91, 0.7);
+}
+
+.company-logo-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1;
+  min-width: 0;
+}
+
+.company-logo-title {
+  margin: 0;
+  font-family: "Cinzel", "Cinzel Decorative", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-size: 27px;
+  font-weight: 900;
+  letter-spacing: 2.2px;
+  text-transform: uppercase;
+  line-height: 1.04;
+  white-space: nowrap;
+  display: flex;
+  align-items: baseline;
+  gap: 0.36em;
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 12px rgba(224, 154, 60, 0.32));
+}
+
+.company-word {
+  display: inline-block;
+  background: linear-gradient(180deg, #fff6d6 0%, #f0c56b 26%, #c88628 52%, #ffe399 74%, #8f5312 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.6px rgba(32, 18, 6, 0.55);
+}
+.company-word::first-letter {
+  font-size: 1.28em;
+}
+
+.company-logo-rule {
+  width: 100%;
+  min-width: 120px;
+  height: 2px;
+  margin: 3px 0 3px;
+  background: linear-gradient(90deg, rgba(240, 197, 107, 0.95) 0%, rgba(200, 134, 40, 0.65) 70%, transparent 100%);
+  position: relative;
+}
+.company-logo-rule::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  background: #f5cc72;
+  box-shadow: 0 0 6px rgba(245, 185, 91, 0.7);
+}
+
+.company-logo-sub {
+  font-family: "Cinzel", "Palatino Linotype", Georgia, serif;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  color: #d6c3a1;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+/* Skin-harmonized metallic finishes for the Company Nameplate */
+html[data-skin="bloody_armor"] .company-word {
+  background: linear-gradient(180deg, #ffe5e0 0%, #f2b4a0 24%, #b5362e 52%, #f4c89c 74%, #6e1510 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-skin="bloody_armor"] .company-logo-title {
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 14px rgba(204, 58, 58, 0.42));
+}
+html[data-skin="old_mace"] .company-word {
+  background: linear-gradient(180deg, #faebd0 0%, #e0b36a 28%, #9e6a26 55%, #f0ca86 78%, #633f10 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-skin="rusty_flail"] .company-word {
+  background: linear-gradient(180deg, #ffe3cc 0%, #e88e48 28%, #a64617 54%, #f5b378 78%, #5e2408 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-skin="new_steel"] .company-word {
+  background: linear-gradient(180deg, #ffffff 0%, #dce8f5 28%, #7b93ad 54%, #eef5fc 76%, #465b73 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.6px rgba(15, 24, 34, 0.6);
+}
+html[data-skin="new_steel"] .company-divider {
+  background: linear-gradient(180deg, transparent 0%, rgba(141, 188, 232, 0.75) 50%, transparent 100%);
+}
+html[data-skin="new_steel"] .company-divider::after { color: #b9dbfa; text-shadow: 0 0 8px rgba(109, 174, 232, 0.75); }
+html[data-skin="new_steel"] .company-logo-rule {
+  background: linear-gradient(90deg, rgba(200, 224, 248, 0.95) 0%, rgba(109, 174, 232, 0.6) 70%, transparent 100%);
+}
+html[data-skin="new_steel"] .company-logo-rule::before { background: #cfe6fc; box-shadow: 0 0 6px rgba(109, 174, 232, 0.75); }
+html[data-skin="new_steel"] .company-logo-title {
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 14px rgba(109, 174, 232, 0.35));
+}
+html[data-skin="new_steel"] .company-logo-sub { color: #bdd2e8; }
+
+html[data-skin="parchment"] .company-word {
+  background: linear-gradient(180deg, #5e1510 0%, #94261d 32%, #4a120d 62%, #7d2c1c 86%, #2b0b07 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.4px rgba(60, 32, 12, 0.35);
+}
+html[data-skin="parchment"] .company-logo-title {
+  filter: drop-shadow(0 1px 0 rgba(255, 248, 228, 0.85)) drop-shadow(0 2px 3px rgba(62, 34, 14, 0.25));
+}
+html[data-skin="parchment"] .company-divider {
+  background: linear-gradient(180deg, transparent 0%, rgba(143, 36, 28, 0.55) 50%, transparent 100%);
+}
+html[data-skin="parchment"] .company-divider::after { color: #8f241c; text-shadow: none; }
+html[data-skin="parchment"] .company-logo-rule {
+  background: linear-gradient(90deg, rgba(143, 36, 28, 0.85) 0%, rgba(140, 102, 56, 0.55) 72%, transparent 100%);
+}
+html[data-skin="parchment"] .company-logo-rule::before { background: #8f241c; box-shadow: none; }
+html[data-skin="parchment"] .company-logo-sub { color: #543a20; }
+
+@media (max-width: 1220px) {
+  .company-logo-title { font-size: 22px; letter-spacing: 1.8px; }
+  .topbar-brand-group { gap: 12px; }
+}
+@media (max-width: 600px) {
+  .company-divider { display: none; }
+  .company-plaque { width: 100%; padding-top: 2px; }
+  .company-logo-title { font-size: 20px; letter-spacing: 1.4px; }
+  .company-logo-sub { font-size: 9px; letter-spacing: 1.3px; }
+}
+
 /* ==================== CONCEPT 3 RESPONSIVE BREAKPOINTS ==================== */
 @media (max-width: 1220px) {
   .workspace {

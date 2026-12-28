@@ -1763,8 +1763,45 @@
     hydrateVisiblePortraits();
   }
 
+  function renderCompanyPlaque() {
+    const plaque = $('companyBannerPlaque');
+    if (!plaque) return;
+    const dump = getActiveDump();
+    const companyName = (dump && dump.companyName) ? String(dump.companyName).trim() : '';
+    if (!companyName) {
+      plaque.classList.add('hidden');
+      plaque.innerHTML = '';
+      document.title = 'Battle Brothers — Bro Build Advisor';
+      return;
+    }
+
+    const originName = (dump && dump.originName) ? String(dump.originName).trim() : '';
+    const dayStr = (dump && dump.day != null && dump.day > 0) ? `Day ${dump.day}` : '';
+    const subParts = [];
+    subParts.push(originName || 'Mercenary Band');
+    if (dayStr) subParts.push(dayStr);
+
+    const wordsHtml = companyName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => `<span class="company-word">${esc(w)}</span>`)
+      .join(' ');
+
+    plaque.innerHTML = `
+      <div class="company-divider" aria-hidden="true"></div>
+      <div class="company-logo-stack">
+        <div class="company-logo-title" title="${esc(companyName)}">${wordsHtml}</div>
+        <div class="company-logo-rule" aria-hidden="true"></div>
+        <div class="company-logo-sub">${esc(subParts.join(' · '))}</div>
+      </div>
+    `;
+    plaque.classList.remove('hidden');
+    document.title = `${companyName} — Battle Brothers Build Advisor`;
+  }
+
   function renderAll() {
     renderModeHeader();
+    renderCompanyPlaque();
     const evaluated = getEvaluatedRoster();
     renderCompSummary(evaluated);
     const filtered = getFilteredRoster(evaluated);

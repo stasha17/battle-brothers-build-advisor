@@ -186,12 +186,24 @@
     const bros = [];
     let day = meta && meta.day != null ? meta.day : null;
     let reportedCount = meta && meta.reportedCount != null ? meta.reportedCount : null;
+    let companyName = (meta && meta.companyName) ? String(meta.companyName).trim() : '';
+    let originName = (meta && meta.originName) ? String(meta.originName).trim() : '';
 
     lines.forEach((line) => {
       const startMatch = line.match(/=== ROSTER_DUMP_START\s*\(Day\s*(\d+),\s*Bros:\s*(\d+)\)\s*===/i);
       if (startMatch) {
         day = parseInt(startMatch[1], 10);
         reportedCount = parseInt(startMatch[2], 10);
+        return;
+      }
+      const companyMatch = line.match(/^Company:\s*(.+)$/i);
+      if (companyMatch) {
+        companyName = companyMatch[1].trim();
+        return;
+      }
+      const originMatch = line.match(/^Origin:\s*(.+)$/i);
+      if (originMatch) {
+        originName = originMatch[1].trim();
         return;
       }
       if (line.indexOf('=== ROSTER_DUMP_END') !== -1) return;
@@ -201,12 +213,15 @@
       if (bro) bros.push(bro);
     });
 
+    const prefix = companyName ? `${companyName} • ` : '';
     return {
       index: meta && meta.index != null ? meta.index : 0,
       day: day != null ? day : 0,
       reportedCount: reportedCount != null ? reportedCount : bros.length,
+      companyName,
+      originName,
       timestamp: (meta && meta.timestamp) || '',
-      label: `Day ${day != null ? day : '?'} • ${bros.length} bros${meta && meta.timestamp ? ' • ' + meta.timestamp : ''}`,
+      label: `${prefix}Day ${day != null ? day : '?'} • ${bros.length} bros${meta && meta.timestamp ? ' • ' + meta.timestamp : ''}`,
       bros
     };
   }
